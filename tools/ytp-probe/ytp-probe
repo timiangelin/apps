@@ -10,6 +10,35 @@ TMP=$DIR/status.tmp
 audio() {
   echo "# AUDIO $(date -u +%H:%M:%S) UTC (porneste muzica pe CarPlay ca sa vezi drumul ei)"
   RT=/var/opt/jap-ridetube-d/current
+  echo "## PLAYER BMW: ce fisiere vede"
+  echo "  ytp-player: $(cat /run/ytp-player/status.json 2>/dev/null | tr -d '\n' | grep -o '"copies":\[[^]]*\]' | cut -c1-300)"
+  for n in mediaengine mediaapp mediaplayer mmplayer; do
+    for pid in $(pidof $n 2>/dev/null); do
+      u=$(awk '/^Uid:/{print $2}' /proc/$pid/status 2>/dev/null)
+      line="  $n pid $pid uid $u:"
+      for f in /dev/shm/ytp-test.mp3 /tmp/ytp-test.mp3 /var/tmp/ytp-test.mp3 /run/ytp-media/ytp-test.mp3 /run/jap-ridetube-media; do
+        if [ -e /proc/$pid/root$f ]; then line="$line $f=DA"; else line="$line $f=nu"; fi
+      done
+      echo "$line"
+      awk '$2 ~ /shm|tmp|media|run/ {print "    mount " $2 " " $3 " " $4}' /proc/$pid/mounts 2>/dev/null | awk 'NR<=6'
+    done
+  done
+  RM=/var/opt/jap-ridetube-media/current
+  echo "  ridetube-media dir: $(ls -la /run/jap-ridetube-media 2>&1 | awk 'NR<=6' | tr '\n' '|' | cut -c1-400)"
+  [ -d "$RM" ] && echo "  ridetube-media fisiere: $(ls $RM | tr '\n' ' ' | cut -c1-200)"
+  [ -f "$RM/component.json" ] && echo "  ridetube-media component: $(tr -d '\n' < $RM/component.json | cut -c1-700)"
+  if [ -d "$RT" ]; then
+    RT="$RT" node - 2>&1 <<'PFJS' | awk 'NR<=12'
+"use strict";
+var fs = require("fs"), path = require("path"), rt = process.env.RT;
+fs.readdirSync(rt).filter(function (f) { return /\.js$/.test(f); }).forEach(function (f) {
+  var t; try { t = fs.readFileSync(path.join(rt, f), "utf8"); } catch (e) { return; }
+  [/ridetube-media/, /\.play\(\s*[a-zA-Z]/, /file:\/\/|http:\/\/127|localhost:\d+/].forEach(function (re) {
+    var m = re.exec(t); if (m) console.log("  [" + f + " " + re.source.slice(0, 16) + "] " + t.slice(Math.max(0, m.index - 250), m.index + 250).replace(/\s+/g, " "));
+  });
+});
+PFJS
+  fi
   echo "## AUDIOMANAGER CommandControl (catalog)"
   node - 2>&1 <<'CNJS' | awk 'NR<=40'
 "use strict";
