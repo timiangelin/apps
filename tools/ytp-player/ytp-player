@@ -1,7 +1,7 @@
 #!/usr/bin/node
 'use strict';
 /**
- * ytp-player 0.2 (YT Player): a test picture for the video path, and test sounds for the audio path
+ * ytp-player 0.3 (YT Player): a test picture for the video path, and test sounds for the audio path
  * (test.mp3 / test.flac next to this file, copied to /dev/shm/ytp-test.* 0644 for the BMW media player).
  * The picture: Writes moving colour bars,
  * 640x360 I420 at 25 fps, into /dev/shm/mgu-video-ytplayer (mgu-render PROTOCOL.md, "Video":
@@ -46,12 +46,23 @@ function status(o) {
   try { fs.writeFileSync(STATUS + '.tmp', JSON.stringify(o) + '\n', { mode: 420 }); fs.renameSync(STATUS + '.tmp', STATUS); } catch (e) { /* no runtime dir (a test run) */ }
 }
 
-// test sounds: 440 Hz left + 660 Hz right (4 s), then a 100 Hz - 16 kHz sweep (12 s), 48 kHz stereo
-var tests = {};
+// test sounds: 440 Hz left + 660 Hz right (4 s), then a 100 Hz - 16 kHz sweep (12 s), 48 kHz stereo.
+// Copied to several places (0644, dirs 0755): the BMW media player may read only some of them.
+var tests = {}, copies = [];
+var DIRS = ['/dev/shm', '/tmp', '/var/tmp', '/run/ytp-media', '/run/jap-ridetube-media'];
 ['mp3', 'flac'].forEach(function (ext) {
-  var src = require('path').join(__dirname, 'test.' + ext), dst = '/dev/shm/ytp-test.' + ext;
-  try { fs.writeFileSync(dst, fs.readFileSync(src), { mode: 420 }); fs.chmodSync(dst, 420); tests[ext] = dst; }
-  catch (e) { tests[ext] = 'eroare: ' + e.message; }
+  var src = require('path').join(__dirname, 'test.' + ext), data;
+  try { data = fs.readFileSync(src); } catch (e) { tests[ext] = 'eroare: ' + e.message; return; }
+  DIRS.forEach(function (d) {
+    var dst = d + '/ytp-test.' + ext;
+    try {
+      if (d === '/run/ytp-media') { try { fs.mkdirSync(d, 493); } catch (e) { /* exists */ } fs.chmodSync(d, 493); }
+      if (!fs.existsSync(d)) return;
+      fs.writeFileSync(dst, data, { mode: 420 }); fs.chmodSync(dst, 420);
+      copies.push(dst);
+      if (!tests[ext]) tests[ext] = dst;
+    } catch (e) { /* that place is not writable */ }
+  });
 });
 
 var frames = [];
@@ -98,6 +109,6 @@ function tick() {
 
 setInterval(tick, Math.round(1000 / FPS));
 setInterval(function () {
-  status({ version: '0.2.0', tests: tests, path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, t: Date.now() });
+  status({ version: '0.3.0', tests: tests, copies: copies, path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, t: Date.now() });
 }, 2000);
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });

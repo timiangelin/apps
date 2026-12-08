@@ -48,7 +48,7 @@ function probeConsts() {
 function create(ctx) {
   var px = null, am = null, lines = [], files = ['/dev/shm/ytp-test.mp3', '/dev/shm/ytp-test.flac'], next = 0, busy = false;
   var state = '-', path = '-', err = '-', conns = [], connsTxt = '-', sources = [], sinks = [];
-  function add(s) { lines.push(new Date().toISOString().slice(11, 19) + ' ' + s); if (lines.length > 14) lines.shift(); ctx.log.info('AUDIO ' + s); }
+  function add(s) { lines.push(new Date().toISOString().slice(11, 19) + ' ' + s); if (lines.length > 30) lines.shift(); ctx.log.info('AUDIO ' + s); }
 
   function getAm() {
     if (am) return Promise.resolve(am);
@@ -125,19 +125,49 @@ function create(ctx) {
     }).catch(function (e) { add('connect eroare: ' + (e && e.message || e)); return null; });
   }
 
+  // the places ytp-player copied the test sound to (the BMW player may read only some), mp3 and flac
+  function candidates() {
+    var c = [];
+    try { c = JSON.parse(fs.readFileSync('/run/ytp-player/status.json', 'utf8')).copies || []; } catch (e) { /* */ }
+    if (!c.length) c = files.slice();
+    var mp3 = c.filter(function (x) { return /\.mp3$/.test(x); }), flac = c.filter(function (x) { return /\.flac$/.test(x); });
+    return mp3.concat(flac);
+  }
+
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  // one file: playFile, then 3 s to see PLAY or ITEM_UNPLAYABLE
+  function tryOne(p, f) {
+    var errBefore = err;
+    add('playFile ' + f);
+    return ctx.signals.call(p, 'playFile', { path: f, languageCode: 0 }, 6000).then(function (r) {
+      add('  raspuns ' + short(r, 80));
+      return wait(3000);
+    }).then(function () {
+      var playing = /PLAY(?!ER)|PLAYING|STATE_PLAY/.test(state) && !/STOP|PAUSE/.test(state);
+      var unplayable = err !== errBefore && /UNPLAYABLE|ERROR/i.test(err);
+      add('  -> ' + state + (unplayable ? ' / ' + err : ''));
+      return playing ? 'play' : (unplayable ? 'bad' : 'unknown');
+    }).catch(function (e) { add('  eroare: ' + (e && e.message || e)); return 'bad'; });
+  }
+
   function play() {
     if (busy) return;
     busy = true;
-    var f = files[next % files.length]; next++;
+    err = '-';
+    var list = candidates();
     var first = !sources.length && !sinks.length ? loadLists() : Promise.resolve();
     first.then(connect).then(getProxy).then(function (p) {
-      add('playFile ' + f);
-      return ctx.signals.call(p, 'playFile', { path: f, languageCode: 0 }, 6000).catch(function (e) {
-        add('incercare 1: ' + (e && e.message || e));
-        return ctx.signals.call(p, 'playFile', { path: f, languageCode: { languageCode: 0 } }, 6000);
-      });
-    }).then(function (r) {
-      add('playFile raspuns: ' + short(r));
+      var i = 0;
+      function step() {
+        if (i >= list.length) { add('niciun fisier nu a pornit'); return; }
+        var f = list[i++];
+        return tryOne(p, f).then(function (res) {
+          if (res === 'play') { add('MERGE: ' + f + ' - asculta sunetul'); return; }
+          return step();
+        });
+      }
+      return step();
     }).catch(function (e) {
       add('eroare: ' + (e && e.message || e));
     }).then(function () { busy = false; });
