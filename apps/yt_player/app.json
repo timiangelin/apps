@@ -2,7 +2,7 @@
   "id": "yt_player",
   "title": "YT Player",
   "description": "Etapa 6: test de sunet cu conectare la managerul audio (connect) + playerul media BMW.",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "vendor": "timiangelin",
   "loggingId": "OAY1",
   "iconGlyph": "YT",

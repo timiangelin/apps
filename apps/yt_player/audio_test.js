@@ -13,6 +13,7 @@ var fs = require('fs');
 var IFACE = 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer';
 var INSTANCE = 'OapGenericMedia';
 var AM = 'org.genivi.am.commandinterface.CommandControl';
+var LANG_UND = 0x756E64;
 
 function short(v, n) {
   var t;
@@ -140,7 +141,8 @@ function create(ctx) {
   function tryOne(p, f) {
     var errBefore = err;
     add('playFile ' + f);
-    return ctx.signals.call(p, 'playFile', { path: f, languageCode: 0 }, 6000).then(function (r) {
+    // languageCode: 'und' (undetermined) as 3 ASCII bytes, 0x756E64 = 7695972, as RideTube passes it
+    return ctx.signals.call(p, 'playFile', { path: f, languageCode: LANG_UND }, 6000).then(function (r) {
       add('  raspuns ' + short(r, 80));
       return wait(3000);
     }).then(function () {
