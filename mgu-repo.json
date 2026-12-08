@@ -31,6 +31,22 @@
         "user": "root",
         "runtimeDirectory": "ytp-probe"
       }
+    },
+    {
+      "id": "ytp-player",
+      "path": "tools/ytp-player",
+      "version": "0.1.0",
+      "title": "YT Player video",
+      "description": "Player pentru YT Player. 0.1: imagine de test (bare de culori) in /dev/shm/mgu-video-ytplayer, afisata de mgu-render.",
+      "mguHmi": [
+        "ID7"
+      ],
+      "uninstallable": true,
+      "service": {
+        "exec": "ytp-player",
+        "user": "root",
+        "runtimeDirectory": "ytp-player"
+      }
     }
   ]
 }

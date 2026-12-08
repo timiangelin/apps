@@ -10,6 +10,14 @@ var mgu = require('./kit/mgu');
 var Car = require('./kit/car');
 var parkedMod = require('./kit/parked');
 var mediaCheck = require('./media_check');
+var rec = require('./kit/record');
+
+// the test picture of the ytp-player tool (mgu-render draws it; the software path draws a black box)
+var VIDEO_ID = 1, VIDEO_PATH = '/dev/shm/mgu-video-ytplayer';
+rec.setVideo(VIDEO_ID, VIDEO_PATH);
+function playerStatus() {
+  try { return JSON.parse(fs.readFileSync('/run/ytp-player/status.json', 'utf8')); } catch (e) { return null; }
+}
 
 var W = 1600, H = 520;
 var LINE_H = 34, LINE_SIZE = 27, TOP = 112;
@@ -57,6 +65,7 @@ mgu.run({
     ctx.ui.onClick('BTN_PREV', function () { page = (page - 1 + pages()) % pages(); });
 
     var last = null;
+    var ps = null;
 
     ctx.loop('MAIN', 10, function () {
       var d = car ? car.data() : {};
@@ -69,20 +78,32 @@ mgu.run({
       if (page >= pages()) page = 0;
 
       if (page === 0) {
-        c.text('YT Player', 60, 90, 56, '#ffffff', { literal: true });
+        c.text('YT Player', 60, 80, 52, '#ffffff', { literal: true });
         var color = ok ? '#2ecc71' : '#f39c12';
         var label = ok ? 'PARCAT - video permis' : 'IN MERS - doar audio';
-        c.roundRect(60, 150, W - 120, 160, 24, color);
-        c.text(label, W / 2, 255, 64, '#000000', { literal: true, align: 'center' });
+        c.roundRect(60, 120, 780, 130, 24, color);
+        c.text(label, 450, 205, 48, '#000000', { literal: true, align: 'center' });
         var spd = (typeof d.speed === 'number') ? Math.round(d.speed) + ' km/h' : '-- km/h';
         c.text('Viteza: ' + spd + '    Treapta: ' + (d.stage || '?') + (d.demo ? '   (DEMO)' : ''),
-               60, 400, 44, '#bbbbbb', { literal: true });
-        c.text(lines ? 'Diagnostic gata: apasa "Pagina urmatoare"' : 'Diagnostic in lucru...',
-               60, 475, 32, lines ? '#5dade2' : '#888888', { literal: true });
+               60, 320, 38, '#bbbbbb', { literal: true });
+        if (!ps || Date.now() - ps.lastRead > 2000) ps = { st: playerStatus(), lastRead: Date.now() };
+        var st = ps.st;
+        var pl = !st ? 'ytp-player: nu ruleaza (Store > Outils)' :
+          (st.ok ? 'ytp-player ' + st.version + ': ' + st.w + 'x' + st.h + ' @ ' + st.fps + ' fps, cadre ' + st.frames : 'ytp-player: eroare ' + (st.error || '?'));
+        c.text(pl, 60, 390, 30, st && st.ok ? '#2ecc71' : '#f39c12', { literal: true });
+        c.text(lines ? 'Diagnostic gata: "Pagina urmatoare"' : 'Diagnostic in lucru...',
+               60, 460, 30, lines ? '#5dade2' : '#888888', { literal: true });
+        // the picture: only while parked
+        c.roundRect(900, 120, 640, 360, 16, '#111111');
+        if (ok && st && st.ok) {
+          c.video(VIDEO_ID, 900, 120, 640, 360, 16);
+        } else {
+          c.text(ok ? 'Fara semnal video' : 'Imagine oprita in mers', 1220, 310, 36, '#777777', { literal: true, align: 'center' });
+        }
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.4', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.5', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = (lines || ['Diagnostic in lucru...']).slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {

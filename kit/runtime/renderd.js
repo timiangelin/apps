@@ -41,6 +41,8 @@ const X_MODE_LAYER = 1;
 // mgu-render/1 pixmaps (X_PIXMAP): pixels premultiplied RGBA / RGBA shown opaque; filter 1 = linear (bimmer-lab: was 0, nearest)
 const X_PIXMAP = 0x4d520003, X_PIXELS = 0x4d520004, PIX_PREMUL = 1, PIX_OPAQUE = 2;
 const OP_IMAGE = 18;
+// videos (iterio / native dialect): message 13 VIDEO u32 id + NUL-padded path, op 19 x y w h r id
+const M_VIDEO = 13, OP_VIDEO = 19;
 
 function msg(type, payload) {
     const len = payload ? payload.length : 0;
@@ -85,6 +87,7 @@ function nativeOps(u) {
         case 12: case 17: i += 3; break;                    // LAYER id x y, XF s ox oy
         case 13: i += 4; break;                             // CLIP
         case 14: break;                                     // NOCLIP
+        case OP_VIDEO: i += 6; break;                       // VIDEO x y w h r id
         case OP_IMAGE: {
             if (i + 6 > n) return out || u;
             if (!out) { out = new Uint32Array(u); of = new Float32Array(out.buffer, out.byteOffset, out.length); }
@@ -111,7 +114,7 @@ class RenderClient extends EventEmitter {
         this.placement = null;
         this.visible = false;
         this.inbuf = Buffer.alloc(0);
-        this.sent = { atlas: new Set(), ramp: new Set(), layer: new Set(), image: new Map() };
+        this.sent = { atlas: new Set(), ramp: new Set(), layer: new Set(), image: new Map(), video: new Map() };
         this.stats = null;
         this.waiting = false;        // a frame was sent, no tick back yet
         this.retry = null;
@@ -215,7 +218,7 @@ class RenderClient extends EventEmitter {
         if (this.sock) this.sock.destroy();
         if (this.fd !== null) { fs.closeSync(this.fd); this.fd = null; }
     }
-    _reset() { this.sent.atlas.clear(); this.sent.ramp.clear(); this.sent.layer.clear(); this.sent.image.clear(); this.waiting = false; }
+    _reset() { this.sent.atlas.clear(); this.sent.ramp.clear(); this.sent.layer.clear(); this.sent.image.clear(); this.sent.video.clear(); this.waiting = false; }
     _write(b) {
         if (this.fd !== null) { fs.writeSync(this.fd, b); return true; }
         return this.sock && this.connected ? this.sock.write(b) : false;
@@ -333,6 +336,7 @@ class RenderClient extends EventEmitter {
         if (r.ramps) r.ramps.forEach((id) => this._ensureRamp(id));
         if (r.layersUsed || r.sublayers) (r.layersUsed || r.sublayers).forEach((id) => this._ensureLayer(id));
         if (r.images) r.images.forEach((id) => this._ensureImage(id));
+        if (r.videos) r.videos.forEach((id) => this._ensureVideo(id));
     }
     /** upload a pixel image when this connection hasn't got its current version */
     _ensureImage(id) {
@@ -385,6 +389,17 @@ class RenderClient extends EventEmitter {
     }
 
     /** Send a recorded frame (record.js Recorder). Returns false if not connected. */
+    /** VIDEO (message 13) for a video a frame draws, once per connection and path; native dialect only */
+    _ensureVideo(id) {
+        if (!this.native) return;
+        const v = rec.videoById.get(id);
+        if (!v || this.sent.video.get(id) === v.path) return;
+        const path = Buffer.from(v.path + '\0', 'utf8');
+        const b = Buffer.alloc(4 + path.length);
+        b.writeUInt32LE(id, 0); path.copy(b, 4);
+        this._write(msg(M_VIDEO, b));
+        this.sent.video.set(id, v.path);
+    }
     frame(r) {
         if (!this.ready || !this.placement) return false;
         this._ensureRes(r);

@@ -1,0 +1,93 @@
+#!/usr/bin/node
+'use strict';
+/**
+ * ytp-player 0.1 (YT Player): a test picture for the video path. Writes moving colour bars,
+ * 640x360 I420 at 25 fps, into /dev/shm/mgu-video-ytplayer (mgu-render PROTOCOL.md, "Video":
+ * 64-byte header, 3 slots); YT Player shows it through mgu-render while the car is parked.
+ * Status in /run/ytp-player/status.json. Never exits (a head-unit service stays up).
+ */
+var fs = require('fs');
+
+var PATH = process.env.YTP_VIDEO || '/dev/shm/mgu-video-ytplayer';
+var STATUS = process.env.YTP_STATUS || '/run/ytp-player/status.json';
+var W = 640, H = 360, NSLOT = 3, FPS = 25, NFRAMES = 64;
+var FS = W * H * 3 / 2, HDR = 64;
+
+// BT.601 limited-range bars: white, yellow, cyan, green, magenta, red, blue, black
+var BARS = [[180, 128, 128], [162, 44, 142], [131, 156, 44], [112, 72, 58], [84, 184, 198], [65, 100, 212], [35, 212, 114], [16, 128, 128]];
+
+function makeFrame(k) {
+  var b = Buffer.alloc(FS);
+  var y0 = 0, u0 = W * H, v0 = u0 + (W / 2) * (H / 2);
+  var bx = Math.round((W - 96) * (0.5 + 0.5 * Math.sin(2 * Math.PI * k / NFRAMES)));
+  for (var y = 0; y < H; y++) {
+    for (var x = 0; x < W; x++) {
+      var c = BARS[Math.floor(x * 8 / W)];
+      var inBox = y >= 230 && y < 326 && x >= bx && x < bx + 96;
+      b[y0 + y * W + x] = inBox ? 235 : (y >= 330 ? 16 + Math.floor(219 * x / W) : c[0]);
+    }
+  }
+  for (var cy = 0; cy < H / 2; cy++) {
+    for (var cx = 0; cx < W / 2; cx++) {
+      var cc = BARS[Math.floor(cx * 2 * 8 / W)];
+      var yy = cy * 2, xx = cx * 2;
+      var box = yy >= 230 && yy < 326 && xx >= bx && xx < bx + 96;
+      var grey = yy >= 330;
+      b[u0 + cy * (W / 2) + cx] = box || grey ? 128 : cc[1];
+      b[v0 + cy * (W / 2) + cx] = box || grey ? 128 : cc[2];
+    }
+  }
+  return b;
+}
+
+function status(o) {
+  try { fs.writeFileSync(STATUS + '.tmp', JSON.stringify(o) + '\n', { mode: 420 }); fs.renameSync(STATUS + '.tmp', STATUS); } catch (e) { /* no runtime dir (a test run) */ }
+}
+
+var frames = [];
+for (var k = 0; k < NFRAMES; k++) frames.push(makeFrame(k));
+
+var fd = -1, seq = 0, slot = 0, n = 0, lastErr = null;
+var hdr = Buffer.alloc(HDR);
+var word = Buffer.alloc(4);
+
+function open() {
+  try {
+    var st = null;
+    try { st = fs.lstatSync(PATH); } catch (e) { /* none yet */ }
+    if (st && !st.isFile()) fs.unlinkSync(PATH);
+    fd = fs.openSync(PATH, 'w+', 420);
+    fs.ftruncateSync(fd, HDR + NSLOT * FS);
+    hdr.fill(0);
+    hdr.writeUInt32LE(0x4656474d, 0); hdr.writeUInt32LE(1, 4); hdr.writeUInt32LE(W, 8); hdr.writeUInt32LE(H, 12);
+    hdr.writeUInt32LE(0, 16); hdr.writeUInt32LE(0, 20); hdr.writeUInt32LE(NSLOT, 24);
+    hdr.writeUInt32LE(0, 28); hdr.writeUInt32LE(0, 32); hdr.writeUInt32LE(0, 36);
+    fs.writeSync(fd, hdr, 0, HDR, 0);
+    seq = 0; slot = 0; lastErr = null;
+  } catch (e) {
+    lastErr = String(e && e.message || e); fd = -1;
+  }
+}
+
+function tick() {
+  try {
+    if (fd < 0) open();
+    if (fd < 0) return;
+    slot = (slot + 1) % NSLOT;
+    fs.writeSync(fd, frames[n % NFRAMES], 0, FS, HDR + slot * FS);
+    word.writeUInt32LE(slot, 0); fs.writeSync(fd, word, 0, 4, 20);
+    seq = (seq + 1) >>> 0;
+    word.writeUInt32LE(seq, 0); fs.writeSync(fd, word, 0, 4, 16);
+    n++;
+  } catch (e) {
+    lastErr = String(e && e.message || e);
+    try { fs.closeSync(fd); } catch (e2) { /* */ }
+    fd = -1;
+  }
+}
+
+setInterval(tick, Math.round(1000 / FPS));
+setInterval(function () {
+  status({ version: '0.1.0', path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, t: Date.now() });
+}, 2000);
+process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });
