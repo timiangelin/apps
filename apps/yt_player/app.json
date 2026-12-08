@@ -2,7 +2,7 @@
   "id": "yt_player",
   "title": "YT Player",
   "description": "Etapa 7: sunet de pe YouTube prin playerul media BMW (test cu o piesa fixa).",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "vendor": "timiangelin",
   "loggingId": "OAY1",
   "iconGlyph": "YT",

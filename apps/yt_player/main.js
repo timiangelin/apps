@@ -49,6 +49,13 @@ mgu.run({
     function allLines() {
       var live = ['## AUDIO LIVE (Test sunet / CarPlay)'];
       if (audio) audio.lines().forEach(function (x) { live = live.concat(wrap(x, 105)); });
+      var yst = ytReq ? playerStatus() : null, yf = yst && yst.fetch;
+      if (yf) {
+        live.push('## YOUTUBE (' + yf.state + ')');
+        ['q', 'error', 'file', 'title', 'acodec', 'abr', 'asr', 'size', 'cmd'].forEach(function (k) { if (yf[k]) live = live.concat(wrap(k + ': ' + yf[k], 105)); });
+        (yf.tools || []).forEach(function (x) { live = live.concat(wrap('unealta: ' + x, 105)); });
+        (yf.log || []).forEach(function (x) { live = live.concat(wrap(x, 105)); });
+      }
       return live.concat(lines || ['Diagnostic in lucru...']);
     }
 
@@ -139,7 +146,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.10.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.10.1', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
