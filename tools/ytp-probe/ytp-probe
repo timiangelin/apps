@@ -1,5 +1,5 @@
 #!/bin/sh
-# ytp-probe 0.2: reads what YT Player needs to know about the head unit and writes it to
+# ytp-probe 0.3: reads what YT Player needs to know about the head unit and writes it to
 # /run/ytp-probe/status.txt (0644) every 30 s. Read-only: it changes nothing.
 # AUDIO first: which sound devices are open, by which process, at what rate and channel count
 # (play music over CarPlay to see the path that sounds right). Never exits.
@@ -30,11 +30,24 @@ audio() {
       done
     done
   done
+  echo "## PCM (kernel)"
+  head -12 /proc/asound/pcm 2>&1 | sed 's/^/  /'
+  echo "  card0: $(ls /proc/asound/card0 2>&1 | tr '\n' ' ')"
+  echo "## PROCESE AUDIO/MEDIA"
+  for c in /proc/[0-9]*/comm; do
+    n=$(cat "$c" 2>/dev/null) || continue
+    case "$n" in *[Mm]edia*|*[Pp]layer*|*[Aa]udio*|*[Aa]lsa*|*[Ss]ink*|*[Cc]ar[Pp]lay*|*[Aa]irplay*|*[Aa]vb*|*ridetube*|*node*) echo "  pid $(basename $(dirname $c)) $n";; esac
+  done | head -30
+  echo "## RIDETUBE MEDIA (fisierele audio pe care le da playerului BMW)"
+  for f in /run/jap-ridetube-media/* /run/jap-ridetube-media/*/*; do
+    [ -f "$f" ] || continue
+    echo "  $(basename $f) $(wc -c < "$f") B, antet $(head -c 12 "$f" | od -An -tx1 | tr -s ' ')"
+  done | head -10
   echo "## CINE FOLOSESTE SUNETUL"
   for f in /proc/[0-9]*/fd/*; do
     t=$(readlink "$f" 2>/dev/null) || continue
     case "$t" in
-      /dev/snd/pcm*|/dev/shm/avb_*) pid=${f#/proc/}; pid=${pid%%/*}; echo "$pid $(cat /proc/$pid/comm 2>/dev/null) $t";;
+      /dev/snd/pcm*|/dev/shm/avb_*|/run/jap-ridetube-media/*) pid=${f#/proc/}; pid=${pid%%/*}; echo "$pid $(cat /proc/$pid/comm 2>/dev/null) $t";;
     esac
   done | sort -u | awk '{print "  pid " $1 " " $2 ": " $3}'
 }
