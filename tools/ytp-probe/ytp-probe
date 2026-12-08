@@ -11,12 +11,12 @@ audio() {
   echo "# AUDIO $(date -u +%H:%M:%S) UTC (porneste muzica pe CarPlay ca sa vezi drumul ei)"
   RT=/var/opt/jap-ridetube-d/current
   echo "## PLAYER BMW: ce fisiere vede"
-  echo "  ytp-player: $(cat /run/ytp-player/status.json 2>/dev/null | tr -d '\n' | grep -o '"copies":\[[^]]*\]' | cut -c1-300)"
+  echo "  ytp-player: $(cat /run/ytp-player/status.json 2>/dev/null | tr -d '\n' | grep -o -E '"(copies|copyErr)":\[[^]]*\]|"mediaMount":[a-z]+' | tr '\n' ' ' | cut -c1-500)"
   for n in mediaengine mediaapp mediaplayer mmplayer; do
     for pid in $(pidof $n 2>/dev/null); do
       u=$(awk '/^Uid:/{print $2}' /proc/$pid/status 2>/dev/null)
       line="  $n pid $pid uid $u:"
-      for f in /dev/shm/ytp-test.mp3 /tmp/ytp-test.mp3 /var/tmp/ytp-test.mp3 /run/ytp-media/ytp-test.mp3 /run/jap-ridetube-media; do
+      for f in /run/ytp-media/ytp-test.mp3 /run/jap-ridetube-media/ytp-test.mp3 /dev/shm/ytp-test.mp3; do
         if [ -e /proc/$pid/root$f ]; then line="$line $f=DA"; else line="$line $f=nu"; fi
       done
       echo "$line"

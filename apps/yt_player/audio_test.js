@@ -148,7 +148,7 @@ function create(ctx) {
   function candidates() {
     var c = [];
     try { c = JSON.parse(fs.readFileSync('/run/ytp-player/status.json', 'utf8')).copies || []; } catch (e) { /* */ }
-    if (!c.length) c = files.slice();
+    if (!c.length) c = ['/run/ytp-media/ytp-test.mp3', '/run/jap-ridetube-media/ytp-test.mp3'].concat(files);
     var mp3 = c.filter(function (x) { return /\.mp3$/.test(x); }), flac = c.filter(function (x) { return /\.flac$/.test(x); });
     return mp3.concat(flac);
   }
