@@ -1,7 +1,7 @@
 #!/usr/bin/node
 'use strict';
 /**
- * ytp-player 0.4 (YT Player): a test picture for the video path, and test sounds for the audio path
+ * ytp-player 0.5 (YT Player): a test picture for the video path, and test sounds for the audio path
  * (test.mp3 / test.flac next to this file, copied to /dev/shm/ytp-test.* 0644 for the BMW media player).
  * The picture: Writes moving colour bars,
  * 640x360 I420 at 25 fps, into /dev/shm/mgu-video-ytplayer (mgu-render PROTOCOL.md, "Video":
@@ -63,9 +63,30 @@ try {
   fs.chmodSync(MEDIA, 457);
 } catch (e) { copyErr.push('mount ' + MEDIA + ': ' + e.message); }
 var DIRS = [MEDIA, '/run/jap-ridetube-media', '/dev/shm'];
-['mp3', 'flac'].forEach(function (ext) {
+// the Store installs only the program from this folder, not test.mp3 / test.flac: the WAV is made here
+function makeWav() {
+  var RATE = 48000, secs = 16, n = RATE * secs, buf = Buffer.alloc(44 + n * 4), ph = 0, pl = 0, pr = 0;
+  buf.write('RIFF', 0); buf.writeUInt32LE(36 + n * 4, 4); buf.write('WAVE', 8); buf.write('fmt ', 12);
+  buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20); buf.writeUInt16LE(2, 22); buf.writeUInt32LE(RATE, 24);
+  buf.writeUInt32LE(RATE * 4, 28); buf.writeUInt16LE(4, 32); buf.writeUInt16LE(16, 34); buf.write('data', 36); buf.writeUInt32LE(n * 4, 40);
+  for (var i = 0; i < n; i++) {
+    var t = i / RATE, l, r, env = Math.min(1, t * 20, (secs - t) * 20);
+    if (t < 4) {                       // 440 Hz left, 660 Hz right
+      pl += 2 * Math.PI * 440 / RATE; pr += 2 * Math.PI * 660 / RATE;
+      l = Math.sin(pl); r = Math.sin(pr);
+    } else {                           // logarithmic sweep 100 Hz -> 16 kHz over 12 s, both sides
+      var f = 100 * Math.pow(160, (t - 4) / 12);
+      ph += 2 * Math.PI * f / RATE; l = r = Math.sin(ph);
+    }
+    buf.writeInt16LE(Math.round(l * env * 0.35 * 32767), 44 + i * 4);
+    buf.writeInt16LE(Math.round(r * env * 0.35 * 32767), 46 + i * 4);
+  }
+  return buf;
+}
+['wav', 'mp3', 'flac'].forEach(function (ext) {
   var src = require('path').join(__dirname, 'test.' + ext), data;
-  try { data = fs.readFileSync(src); } catch (e) { tests[ext] = 'eroare: ' + e.message; copyErr.push(src + ': ' + e.message); return; }
+  if (ext === 'wav') data = makeWav();
+  else { try { data = fs.readFileSync(src); } catch (e) { return; } }
   DIRS.forEach(function (d) {
     var dst = d + '/ytp-test.' + ext;
     try {
@@ -121,6 +142,6 @@ function tick() {
 
 setInterval(tick, Math.round(1000 / FPS));
 setInterval(function () {
-  status({ version: '0.4.0', tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, t: Date.now() });
+  status({ version: '0.5.0', tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, t: Date.now() });
 }, 2000);
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });

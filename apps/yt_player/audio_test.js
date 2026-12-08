@@ -148,9 +148,9 @@ function create(ctx) {
   function candidates() {
     var c = [];
     try { c = JSON.parse(fs.readFileSync('/run/ytp-player/status.json', 'utf8')).copies || []; } catch (e) { /* */ }
-    if (!c.length) c = ['/run/ytp-media/ytp-test.mp3', '/run/jap-ridetube-media/ytp-test.mp3'].concat(files);
-    var mp3 = c.filter(function (x) { return /\.mp3$/.test(x); }), flac = c.filter(function (x) { return /\.flac$/.test(x); });
-    return mp3.concat(flac);
+    if (!c.length) c = ['/run/ytp-media/ytp-test.wav', '/run/jap-ridetube-media/ytp-test.wav'];
+    // the media engine sees only tmpfs mounts on /run (/run/ytp-media), not /dev/shm: those first
+    return c.filter(function (x) { return x.indexOf('/run/') === 0; }).concat(c.filter(function (x) { return x.indexOf('/run/') !== 0; }));
   }
 
 

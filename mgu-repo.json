@@ -35,9 +35,9 @@
     {
       "id": "ytp-player",
       "path": "tools/ytp-player",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "title": "YT Player video",
-      "description": "Player pentru YT Player. 0.2: imagine de test prin mgu-render si sunete de test (MP3 320k, FLAC) pentru playerul BMW.",
+      "description": "Player pentru YT Player: imagine de test prin mgu-render si sunet de test WAV 48 kHz stereo pe un tmpfs vazut de playerul BMW.",
       "mguHmi": [
         "ID7"
       ],
