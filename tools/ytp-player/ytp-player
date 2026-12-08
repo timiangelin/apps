@@ -206,9 +206,9 @@ var WRAP = [
   '        try:',
   '            r = _q(host, srv)',
   '            if r: return r',
-  '        except Exception:',
-  '            pass',
-  '    raise socket.gaierror(socket.EAI_NONAME, "no address for " + host)',
+  '        except Exception as e:',
+  '            sys.stderr.write("YTPDNS %s via %s: %r\\n" % (host, srv, e))',
+  '    raise socket.gaierror(socket.EAI_NONAME, "no address for " + host + " (dns " + ",".join(DNS) + ")")',
   'def getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):',
   '    h = host.decode() if isinstance(host, bytes) else host',
   '    if not h or h == "localhost" or all(c.isdigit() or c == "." for c in h) or ":" in h:',
@@ -228,7 +228,7 @@ function setFetch(o) { fetch = o; }
 function startFetch(req, uid, gid) {
   if (child) { try { child.kill('SIGKILL'); } catch (e) { /* */ } child = null; }
   if (!tools || !tools.python || !tools.ytdlp) tools = findTools();
-  var f = { state: 'caut', t: req.t, q: req.q, tools: tools.notes, log: [] };
+  var f = { state: 'caut', t: req.t, q: req.q, uid: uid, tools: tools.notes, log: [] };
   setFetch(f);
   if (!tools.python || !tools.ytdlp) { f.state = 'eroare'; f.error = !tools.python ? 'lipseste python 3.9+' : 'lipseste yt-dlp'; return; }
   if (!fs.existsSync('/run/mgu-uplink/lease.json')) { f.state = 'eroare'; f.error = 'fara internet (mgu-uplink: nicio conexiune)'; return; }
@@ -279,7 +279,8 @@ function pollRequest() {
     try { req = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return; }
     if (!req || !req.t || req.t <= lastReq || typeof req.q !== 'string') return;
     lastReq = req.t;
-    var st = fs.statSync(base + '/' + d + '/data');
+    // the uid that wrote the request is the app's own: the one mgu-uplink lets out (the data dir may be root's)
+    var st = fs.statSync(file);
     var q = req.q.slice(0, 200);
     if (!/^(ytsearch\d*:|https:\/\/(www\.|m\.|music\.)?youtube\.com\/|https:\/\/youtu\.be\/)/.test(q)) q = 'ytsearch1:' + q;
     startFetch({ t: req.t, q: q }, st.uid, st.gid);
@@ -288,6 +289,6 @@ function pollRequest() {
 setInterval(pollRequest, 1000);
 
 setInterval(function () {
-  status({ version: '0.6.1', tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.6.2', tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });
