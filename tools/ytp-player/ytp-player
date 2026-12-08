@@ -1,7 +1,9 @@
 #!/usr/bin/node
 'use strict';
 /**
- * ytp-player 0.1 (YT Player): a test picture for the video path. Writes moving colour bars,
+ * ytp-player 0.2 (YT Player): a test picture for the video path, and test sounds for the audio path
+ * (test.mp3 / test.flac next to this file, copied to /dev/shm/ytp-test.* 0644 for the BMW media player).
+ * The picture: Writes moving colour bars,
  * 640x360 I420 at 25 fps, into /dev/shm/mgu-video-ytplayer (mgu-render PROTOCOL.md, "Video":
  * 64-byte header, 3 slots); YT Player shows it through mgu-render while the car is parked.
  * Status in /run/ytp-player/status.json. Never exits (a head-unit service stays up).
@@ -43,6 +45,14 @@ function makeFrame(k) {
 function status(o) {
   try { fs.writeFileSync(STATUS + '.tmp', JSON.stringify(o) + '\n', { mode: 420 }); fs.renameSync(STATUS + '.tmp', STATUS); } catch (e) { /* no runtime dir (a test run) */ }
 }
+
+// test sounds: 440 Hz left + 660 Hz right (4 s), then a 100 Hz - 16 kHz sweep (12 s), 48 kHz stereo
+var tests = {};
+['mp3', 'flac'].forEach(function (ext) {
+  var src = require('path').join(__dirname, 'test.' + ext), dst = '/dev/shm/ytp-test.' + ext;
+  try { fs.writeFileSync(dst, fs.readFileSync(src), { mode: 420 }); fs.chmodSync(dst, 420); tests[ext] = dst; }
+  catch (e) { tests[ext] = 'eroare: ' + e.message; }
+});
 
 var frames = [];
 for (var k = 0; k < NFRAMES; k++) frames.push(makeFrame(k));
@@ -88,6 +98,6 @@ function tick() {
 
 setInterval(tick, Math.round(1000 / FPS));
 setInterval(function () {
-  status({ version: '0.1.0', path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, t: Date.now() });
+  status({ version: '0.2.0', tests: tests, path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, t: Date.now() });
 }, 2000);
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });

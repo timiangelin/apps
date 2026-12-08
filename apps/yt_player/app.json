@@ -1,8 +1,8 @@
 {
   "id": "yt_player",
   "title": "YT Player",
-  "description": "Etapa 3: imagine de test de la ytp-player prin mgu-render, doar cu masina parcata.",
-  "version": "0.5.1",
+  "description": "Etapa 4: test de sunet prin playerul media BMW (OapGenericMedia).",
+  "version": "0.6.0",
   "vendor": "timiangelin",
   "loggingId": "OAY1",
   "iconGlyph": "YT",
@@ -13,6 +13,18 @@
     "de.bmw.infrastructure.VehicleInformation": {
       "statusGearboxDrive": "s",
       "DataPowerTrain2": "s"
+    },
+    "de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer": {
+      "_optional": "test de sunet: playFile prin playerul media BMW",
+      "_instances": "OapGenericMedia",
+      "playerState": "rs",
+      "currentItemPath": "rs",
+      "_methods": [
+        "playFile"
+      ],
+      "_broadcasts": [
+        "playbackErrorEvent"
+      ]
     }
   },
   "screens": [
@@ -28,6 +40,10 @@
         [
           "BTN_NEXT",
           "Pagina urmatoare"
+        ],
+        [
+          "BTN_SOUND",
+          "Test sunet"
         ],
         [
           "BTN_RERUN",

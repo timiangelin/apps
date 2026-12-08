@@ -11,6 +11,7 @@ var Car = require('./kit/car');
 var parkedMod = require('./kit/parked');
 var mediaCheck = require('./media_check');
 var rec = require('./kit/record');
+var audioTest = require('./audio_test');
 
 // the test picture of the ytp-player tool (mgu-render draws it; the software path draws a black box)
 var VIDEO_ID = 1, VIDEO_PATH = '/dev/shm/mgu-video-ytplayer';
@@ -61,6 +62,8 @@ mgu.run({
     runChecks();
 
     ctx.ui.onClick('BTN_NEXT', function () { page = (page + 1) % pages(); });
+    var audio = audioTest.create(ctx);
+    ctx.ui.onClick('BTN_SOUND', function () { page = 0; audio.play(); });
     ctx.ui.onClick('BTN_RERUN', function () { page = 1; runChecks(); });
     ctx.ui.onClick('BTN_PREV', function () { page = (page - 1 + pages()) % pages(); });
 
@@ -91,8 +94,10 @@ mgu.run({
         var pl = !st ? 'ytp-player: nu ruleaza (Store > Outils)' :
           (st.ok ? 'ytp-player ' + st.version + ': ' + st.w + 'x' + st.h + ' @ ' + st.fps + ' fps, cadre ' + st.frames : 'ytp-player: eroare ' + (st.error || '?'));
         c.text(pl, 60, 390, 30, st && st.ok ? '#2ecc71' : '#f39c12', { literal: true });
-        c.text(lines ? 'Diagnostic gata: "Pagina urmatoare"' : 'Diagnostic in lucru...',
-               60, 460, 30, lines ? '#5dade2' : '#888888', { literal: true });
+        var al = audio.lines();
+        for (var ai = 0; ai < al.length && ai < 3; ai++) c.text(fit(c, al[ai], 800, 22), 60, 432 + ai * 28, 22, '#5dade2', { literal: true });
+        var ev = al.slice(3);
+        if (ev.length) c.text(fit(c, ev[ev.length - 1], 800, 22), 60, 515, 22, '#f5b041', { literal: true });
         // the picture: only while parked
         c.roundRect(900, 120, 640, 360, 16, '#111111');
         if (ok && st && st.ok) {
@@ -103,7 +108,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.5.1', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.6', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = (lines || ['Diagnostic in lucru...']).slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
