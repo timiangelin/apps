@@ -26,6 +26,23 @@ Object.keys(ifs).filter(function (n) { return /commandinterface\.CommandControl$
   console.log("    E " + list(I.events).map(function (f) { return f.name; }).join(" ").slice(0, 300));
 });
 CNJS
+  echo "## MEDIAPLAYER: tipurile pentru createPlaylist (MediaList)"
+  node - 2>&1 <<'DTJS' | awk 'NR<=40'
+"use strict";
+var fs = require("fs");
+var db; try { db = JSON.parse(fs.readFileSync("/etc/oap/someip/someip-interfaces.json", "utf8")); } catch (e) { console.log("  catalog: " + e.message); process.exit(0); }
+var T = db.datatypes || {}, seen = {}, out = 0;
+function find(n) { if (T[n]) return [n, T[n]]; var k = Object.keys(T).filter(function (x) { return x.split(".").pop() === n.split(".").pop() && x.indexOf("mediabrowser") >= 0; })[0]; return k ? [k, T[k]] : null; }
+function show(n, d) {
+  if (seen[n] || d > 4 || out > 36) return; seen[n] = 1;
+  var f = find(n); if (!f) return;
+  var t = f[1], s = JSON.stringify(t).replace(/de\.bmw\.[a-z.]*\./g, "");
+  console.log("  " + "  ".repeat(d) + f[0].split(".").slice(-2).join(".") + " " + s.slice(0, 260)); out++;
+  (JSON.stringify(t).match(/"(dataRef|elementType|type)":"([^"]+)"/g) || []).forEach(function (m) { var r = m.split(":")[1].replace(/"/g, ""); if (/\./.test(r)) show(r, d + 1); });
+}
+show("de.bmw.infotainment.entertainment.mediabrowsertypes.MediaBrowserTypes.MediaList", 0);
+show("de.bmw.infotainment.entertainment.mediaplayertypes.MediaPlayerTypes.CombiListMode", 0);
+DTJS
   if [ -d "$RT" ]; then
     echo "## RIDETUBE: unde apeleaza connect / disconnect"
     RT="$RT" node - 2>&1 <<'CTJS' | awk 'NR<=40'
@@ -34,7 +51,9 @@ var fs = require("fs"), path = require("path"), rt = process.env.RT;
 fs.readdirSync(rt).filter(function (f) { return /\.js$/.test(f); }).forEach(function (f) {
   var t; try { t = fs.readFileSync(path.join(rt, f), "utf8"); } catch (e) { return; }
   (t.match(/\b(SOURCE_ID|SINK_ID|SOURCE_NAME|SINK_NAME)\s*=\s*[^;,\n]{1,60}/g) || []).slice(0, 6).forEach(function (c) { console.log("  RT_CONST " + c.replace(/\s+/g, " ")); });
-  var re = /callMethod\(\s*['"](connect|playFile|createPlaylist)['"]/g, m, n = 0, seen = {};
+  var ii = t.search(/(const|let|var|function)\s+item\b\s*=?/);
+  if (ii >= 0) console.log("  [" + f + " item] " + t.slice(ii, ii + 500).replace(/\s+/g, " "));
+  var re = /callMethod\(\s*['"](playFile|createPlaylist|sendButtonEvent|setTime)['"]/g, m, n = 0, seen = {};
   while ((m = re.exec(t)) && n < 4) {
     if (seen[m[1]]) continue;
     seen[m[1]] = 1; n++;

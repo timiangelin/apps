@@ -153,6 +153,21 @@ function create(ctx) {
     }).catch(function (e) { add('  eroare: ' + (e && e.message || e)); return 'bad'; });
   }
 
+  // as RideTube does just before playFile: a playlist with the item's title / artist, then COMPLETE_PLAYLIST
+  // (the item's shape is a guess until ytp-probe shows RideTube's item(); errors are shown, the test goes on)
+  function playlist(p) {
+    var meta = [{ key: 'TITLE', value: { stringValue: 'Test sunet' } }, { key: 'ARTIST', value: { stringValue: 'YT Player' } }];
+    var list = [{ position: 0, metadata: meta }];
+    add('createPlaylist...');
+    return ctx.signals.call(p, 'createPlaylist', { newPlaylist: list }, 4000).then(function (r) {
+      add('  createPlaylist ' + short(r, 120));
+    }).catch(function (e) { add('  createPlaylist eroare: ' + (e && e.message || e)); }).then(function () {
+      return ctx.signals.call(p, 'setCombiListMode', { combiListMode: 'COMPLETE_PLAYLIST' }, 4000);
+    }).then(function (r) {
+      if (r) add('  setCombiListMode ' + short(r, 120));
+    }).catch(function (e) { add('  setCombiListMode eroare: ' + (e && e.message || e)); });
+  }
+
   function play() {
     if (busy) return;
     busy = true;
@@ -160,12 +175,22 @@ function create(ctx) {
     var list = candidates();
     var first = !sources.length && !sinks.length ? loadLists() : Promise.resolve();
     first.then(connect).then(getProxy).then(function (p) {
+      return playlist(p).then(function () { return p; });
+    }).then(function (p) {
       var i = 0;
       function step() {
         if (i >= list.length) { add('niciun fisier nu a pornit'); return; }
         var f = list[i++];
         return tryOne(p, f).then(function (res) {
           if (res === 'play') { add('MERGE: ' + f + ' - asculta sunetul'); return; }
+          if (res === 'unknown') {
+            // accepted, no error: give it 6 s more before the next file
+            return wait(6000).then(function () {
+              add('  dupa 9 s: ' + state + ' / fisier ' + path);
+              if (/STATE_PLAY/.test(state)) { add('MERGE: ' + f); return; }
+              return step();
+            });
+          }
           return step();
         });
       }
