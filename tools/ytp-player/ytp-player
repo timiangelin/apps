@@ -1,7 +1,7 @@
 #!/usr/bin/node
 'use strict';
 /**
- * ytp-player 0.6 (YT Player): a test picture for the video path, and test sounds for the audio path
+ * ytp-player 0.7 (YT Player): a test picture for the video path, and test sounds for the audio path
  * (test.mp3 / test.flac next to this file, copied to /dev/shm/ytp-test.* 0644 for the BMW media player).
  * The picture: Writes moving colour bars,
  * 640x360 I420 at 25 fps, into /dev/shm/mgu-video-ytplayer (mgu-render PROTOCOL.md, "Video":
@@ -228,21 +228,29 @@ function setFetch(o) { fetch = o; }
 function startFetch(req, uid, gid) {
   if (child) { try { child.kill('SIGKILL'); } catch (e) { /* */ } child = null; }
   if (!tools || !tools.python || !tools.ytdlp) tools = findTools();
-  var f = { state: 'caut', t: req.t, q: req.q, uid: uid, tools: tools.notes, log: [] };
+  var f = { op: req.op || 'play', state: 'caut', t: req.t, q: req.q, uid: uid, tools: tools.notes, log: [] };
   setFetch(f);
   if (!tools.python || !tools.ytdlp) { f.state = 'eroare'; f.error = !tools.python ? 'lipseste python 3.9+' : 'lipseste yt-dlp'; return; }
   if (!fs.existsSync('/run/mgu-uplink/lease.json')) { f.state = 'eroare'; f.error = 'fara internet (mgu-uplink: nicio conexiune)'; return; }
   try {
     try { fs.mkdirSync(DL, 493); } catch (e) { /* exists */ }
     fs.chownSync(DL, uid, gid); fs.chmodSync(DL, 493);
-    fs.readdirSync(DL).forEach(function (x) { try { fs.unlinkSync(DL + '/' + x); } catch (e) { /* */ } });
+    // keep the newest files (one may be playing): drop all but 3
+    fs.readdirSync(DL).map(function (x) { var p = DL + '/' + x; try { return { p: p, m: fs.statSync(p).mtime.getTime() }; } catch (e) { return null; } })
+      .filter(Boolean).sort(function (a, b) { return b.m - a.m; }).slice(3).forEach(function (o) { try { fs.unlinkSync(o.p); } catch (e) { /* */ } });
     fs.writeFileSync('/run/ytp-player/fetch.py', WRAP, { mode: 420 });
   } catch (e) { f.state = 'eroare'; f.error = 'pregatire: ' + e.message; return; }
   // best AAC first (the BMW player plays M4A from USB), then any best audio
-  var args = ['/run/ytp-player/fetch.py', tools.ytdlp, '--no-playlist', '--no-progress', '--no-cache-dir', '-f', '140/bestaudio[ext=m4a]/bestaudio',
-    '-o', DL + '/yt.%(ext)s', '--print', 'after_move:YTP %(filepath)s|%(title)s|%(acodec)s|%(abr)s|%(asr)s|%(ext)s', '--no-simulate'];
+  var args;
+  if (req.op === 'search') {
+    f.results = [];
+    args = ['/run/ytp-player/fetch.py', tools.ytdlp, '--no-cache-dir', '--flat-playlist', '--print', 'YTR %(id)s|%(title)s|%(channel)s|%(duration)s', req.q];
+  } else {
+    args = ['/run/ytp-player/fetch.py', tools.ytdlp, '--no-playlist', '--no-progress', '--no-cache-dir', '-f', '140/bestaudio[ext=m4a]/bestaudio',
+      '-o', DL + '/%(id)s.%(ext)s', '--print', 'after_move:YTP %(filepath)s|%(title)s|%(acodec)s|%(abr)s|%(asr)s|%(ext)s|%(channel)s|%(duration)s|%(id)s', '--no-simulate'];
+  }
   if (tools.node) args.push('--js-runtimes', 'node:' + tools.node);
-  args.push(req.q);
+  if (req.op !== 'search') args.push(req.q);
   // CA certificates for Python's TLS (mgu-python has none of its own): Mozilla's list from node 22, else the unit's
   var ca = '/run/ytp-player/ca.pem';
   try {
@@ -262,20 +270,24 @@ function startFetch(req, uid, gid) {
   try { child = cp.spawn(tools.python, args, { uid: uid, gid: gid, cwd: DL, env: env }); } catch (e) { f.state = 'eroare'; f.error = 'spawn: ' + e.message; return; }
   function line(b) {
     String(b).split('\n').filter(Boolean).forEach(function (l) {
-      var m = /^YTP (.+)$/.exec(l);
+      var m = /^YTP (.+)$/.exec(l), r = /^YTR (.+)$/.exec(l);
       if (m) {
         var p = m[1].split('|');
-        f.file = p[0]; f.title = p[1]; f.acodec = p[2]; f.abr = p[3]; f.asr = p[4]; f.ext = p[5];
+        f.file = p[0]; f.title = p[1]; f.acodec = p[2]; f.abr = p[3]; f.asr = p[4]; f.ext = p[5]; f.channel = p[6]; f.duration = p[7]; f.id = p[8];
+      } else if (r) {
+        var q = r[1].split('|');
+        if (q[0] && f.results.length < 20) f.results.push({ id: q[0], title: q[1], channel: q[2], duration: q[3] });
       } else { f.log.push(l.slice(0, 400)); if (f.log.length > 20) f.log.shift(); }
     });
   }
   child.stdout.on('data', line); child.stderr.on('data', line);
   var kid = child;
-  var timer = setTimeout(function () { try { kid.kill('SIGKILL'); } catch (e) { /* */ } }, 180000);
+  var timer = setTimeout(function () { try { kid.kill('SIGKILL'); } catch (e) { /* */ } }, req.op === 'search' ? 60000 : 300000);
   child.on('close', function (code) {
     clearTimeout(timer);
     if (kid !== child) return;
     child = null;
+    if (f.op === 'search') { f.state = f.results.length ? 'gata' : 'eroare'; if (!f.results.length) f.error = 'niciun rezultat (cod ' + code + ')'; return; }
     if (f.file && fs.existsSync(f.file)) {
       try { fs.chmodSync(f.file, 420); f.size = fs.statSync(f.file).size; } catch (e) { /* */ }
       f.state = 'gata';
@@ -294,14 +306,16 @@ function pollRequest() {
     lastReq = req.t;
     // the uid that wrote the request is the app's own: the one mgu-uplink lets out (the data dir may be root's)
     var st = fs.statSync(file);
-    var q = req.q.slice(0, 200);
-    if (!/^(ytsearch\d*:|https:\/\/(www\.|m\.|music\.)?youtube\.com\/|https:\/\/youtu\.be\/)/.test(q)) q = 'ytsearch1:' + q;
-    startFetch({ t: req.t, q: q }, st.uid, st.gid);
+    var q = req.q.slice(0, 200), op = req.op === 'search' ? 'search' : 'play';
+    if (op === 'search') q = 'ytsearch10:' + q.replace(/^ytsearch\d*:/, '');
+    else if (/^[A-Za-z0-9_-]{11}$/.test(q)) q = 'https://www.youtube.com/watch?v=' + q;
+    else if (!/^(ytsearch\d*:|https:\/\/(www\.|m\.|music\.)?youtube\.com\/|https:\/\/youtu\.be\/)/.test(q)) q = 'ytsearch1:' + q;
+    startFetch({ t: req.t, q: q, op: op }, st.uid, st.gid);
   });
 }
 setInterval(pollRequest, 1000);
 
 setInterval(function () {
-  status({ version: '0.6.3', tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.7.0', tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });

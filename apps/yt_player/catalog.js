@@ -1,0 +1,117 @@
+'use strict';
+/**
+ * catalog.js - reads the unit's SOME/IP interface catalog (/etc/oap/someip/someip-interfaces.json) to build
+ * method arguments whose exact shape this firmware decides: a MediaPlayer playlist item (createPlaylist) and
+ * a button event (sendButtonEvent: pause / play / next). Tolerant of the catalog's layout; every guess is
+ * reported in notes() so the diagnostic page shows what was used.
+ */
+var fs = require('fs');
+var FILE = '/etc/oap/someip/someip-interfaces.json';
+var MP = 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer';
+
+var db = null, err = null, notes = [];
+function load() {
+  if (db || err) return db;
+  try { db = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch (e) { err = e.message; notes.push('catalog: ' + e.message); }
+  return db;
+}
+
+function list(x) { return Array.isArray(x) ? x : Object.keys(x || {}).map(function (k) { return Object.assign({ name: k }, x[k]); }); }
+
+function dtype(name) {
+  var T = (load() || {}).datatypes || {};
+  if (!name) return null;
+  if (T[name]) return T[name];
+  var last = name.split('.').pop();
+  var k = Object.keys(T).filter(function (x) { return x.split('.').pop() === last; })[0];
+  return k ? T[k] : null;
+}
+
+// the struct's members: the first array (or map) of entries that have a name
+function members(t) {
+  if (!t || typeof t !== 'object') return [];
+  var keys = ['members', 'fields', 'elements', 'struct', 'items'];
+  for (var i = 0; i < keys.length; i++) if (t[keys[i]]) { var l = list(t[keys[i]]); if (l.length && l[0].name) return l; }
+  for (var k in t) if (Array.isArray(t[k]) && t[k].length && t[k][0] && t[k][0].name && (t[k][0].dataRef || t[k][0].type)) return t[k];
+  return [];
+}
+
+// an enumeration's value names
+function enumNames(t) {
+  if (!t || typeof t !== 'object') return [];
+  var keys = ['enumerators', 'values', 'enumeration', 'enum', 'literals'];
+  for (var i = 0; i < keys.length; i++) {
+    var v = t[keys[i]];
+    if (Array.isArray(v)) return v.map(function (e) { return typeof e === 'string' ? e : (e.name || e.key); }).filter(Boolean);
+    if (v && typeof v === 'object') return Object.keys(v);
+  }
+  return [];
+}
+
+function method(iface, name) {
+  var I = ((load() || {}).interfaces || {})[iface];
+  return I ? list(I.methods).filter(function (m) { return m.name === name; })[0] : null;
+}
+
+function short(o) { try { return JSON.stringify(o).replace(/de\.bmw\.[a-z.]*\./g, '').slice(0, 300); } catch (e) { return String(o); } }
+
+/** A default value for a catalog type (numbers 0, strings '', structs member by member). */
+function defaults(ref, depth) {
+  depth = depth || 0;
+  if (!ref || depth > 4) return 0;
+  if (/^U?Int\d+$|^Float|^Double/.test(ref)) return 0;
+  if (/^Bool/.test(ref)) return false;
+  if (/^Utf|String/.test(ref)) return '';
+  if (/ByteBuffer/.test(ref)) return Buffer.alloc(0);
+  var t = dtype(ref);
+  var en = enumNames(t);
+  if (en.length) return en[0];
+  var ms = members(t);
+  if (ms.length) { var o = {}; ms.forEach(function (m) { o[m.name] = defaults(m.dataRef || m.type, depth + 1); }); return o; }
+  if (t && (t.type === 'array' || t.elementType || t.arrayOf)) return [];
+  return 0;
+}
+
+/** One createPlaylist item for (position, video id, title, artist), shaped from MediaBrowserTypes.MediaItem. */
+function playlistItem(pos, id, title, artist) {
+  var m = method(MP, 'createPlaylist');
+  var listRef = m && m.inputs && m.inputs[0] && (m.inputs[0].dataRef || m.inputs[0].type);
+  var lt = dtype(listRef);
+  var itemRef = lt && (lt.elementType || lt.arrayOf || lt.element || (lt.array && lt.array.dataRef));
+  if (!itemRef && lt) { var ms0 = members(lt); if (ms0.length === 1) itemRef = ms0[0].dataRef; }
+  var it = dtype(itemRef);
+  var meta = [{ key: 'TITLE', value: { stringValue: title || id } }, { key: 'ARTIST', value: { stringValue: artist || 'YouTube' } }];
+  var out = {};
+  var ms = members(it);
+  if (!ms.length) { notes.push('MediaItem necunoscut: list ' + short(lt) + ' item ' + short(it)); return { position: pos, metadata: meta }; }
+  ms.forEach(function (mb) {
+    var r = String(mb.dataRef || mb.type || ''), n = mb.name;
+    if (/meta/i.test(n) || /Metadata/.test(r)) out[n] = meta;
+    else if (/ByteBuffer/.test(r)) out[n] = Buffer.from(String(id || ''));
+    else if (/^U?Int/.test(r)) out[n] = pos;
+    else if (/^Utf|String/.test(r)) out[n] = /path|url|uri|file/i.test(n) ? '' : String(id || '');
+    else out[n] = defaults(r);
+  });
+  if (notes.length < 6) notes.push('MediaItem: ' + ms.map(function (x) { return x.name + ':' + String(x.dataRef || x.type).split('.').pop(); }).join(', '));
+  return out;
+}
+
+/** sendButtonEvent arguments for a wanted action ('PAUSE', 'PLAY', 'NEXT', 'PREV'), or null if unknown. */
+function buttonEvent(action) {
+  var m = method(MP, 'sendButtonEvent');
+  if (!m) { notes.push('sendButtonEvent lipseste din catalog'); return null; }
+  var args = {}, found = false, words = { PAUSE: /PAUSE/, PLAY: /^(?!.*PAUSE).*PLAY/, NEXT: /NEXT|FORWARD|SKIP_?F/, PREV: /PREV|BACK|SKIP_?B/ }[action];
+  (m.inputs || []).forEach(function (inp) {
+    var r = inp.dataRef || inp.type, t = dtype(r), en = enumNames(t);
+    if (en.length) {
+      var pick = en.filter(function (e) { return words.test(e); })[0];
+      if (/STATE|PRESS|ACTION/i.test(inp.name) || /State|Press|Action/.test(r)) pick = en.filter(function (e) { return /RELEASE|SHORT|PRESSED/.test(e); })[0] || en[0];
+      if (pick && words.test(pick)) found = true;
+      args[inp.name] = pick || en[0];
+    } else args[inp.name] = defaults(r);
+  });
+  if (notes.length < 8) notes.push('sendButtonEvent(' + action + '): ' + short(args));
+  return found ? args : null;
+}
+
+module.exports = { playlistItem: playlistItem, buttonEvent: buttonEvent, notes: function () { return notes.slice(); }, error: function () { return err; } };

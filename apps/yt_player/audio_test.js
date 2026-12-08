@@ -10,6 +10,7 @@
  * Every step, the player state and the audio manager's connections are reported as lines for the screen.
  */
 var fs = require('fs');
+var catalog = require('./catalog');
 var IFACE = 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer';
 var INSTANCE = 'OapGenericMedia';
 var AM = 'org.genivi.am.commandinterface.CommandControl';
@@ -172,16 +173,15 @@ function create(ctx) {
 
   // as RideTube does just before playFile: a playlist with the item's title / artist, then COMPLETE_PLAYLIST
   // (the item's shape is a guess until ytp-probe shows RideTube's item(); errors are shown, the test goes on)
-  function playlist(p) {
-    var meta = [{ key: 'TITLE', value: { stringValue: 'Test sunet' } }, { key: 'ARTIST', value: { stringValue: 'YT Player' } }];
-    var list = [{ position: 0, metadata: meta }];
-    add('createPlaylist...');
+  function playlist(p, meta) {
+    meta = meta || { id: 'test', title: 'Test sunet', artist: 'YT Player' };
+    var list = [catalog.playlistItem(0, meta.id, meta.title, meta.artist)];
     return ctx.signals.call(p, 'createPlaylist', { newPlaylist: list }, 4000).then(function (r) {
       add('  createPlaylist ' + short(r, 120));
     }).catch(function (e) { add('  createPlaylist eroare: ' + (e && e.message || e)); }).then(function () {
       return ctx.signals.call(p, 'setCombiListMode', { combiListMode: 'COMPLETE_PLAYLIST' }, 4000);
     }).then(function (r) {
-      if (r) add('  setCombiListMode ' + short(r, 120));
+      if (r && r.EntError !== 'OK') add('  setCombiListMode ' + short(r, 120));
     }).catch(function (e) { add('  setCombiListMode eroare: ' + (e && e.message || e)); });
   }
 
@@ -220,23 +220,37 @@ function create(ctx) {
   // show the connections from the start
   getAm().catch(function (e) { connsTxt = 'indisponibil: ' + (e && e.message || e); });
 
-  // a fetched YouTube file: connect, then playFile on it (no file list to try)
-  function playPath(f, title) {
-    if (busy) return;
+  // a fetched YouTube file: connect, playlist (title / artist on the car's screens), then playFile
+  function playPath(f, meta) {
+    if (busy) return Promise.resolve('busy');
     busy = true; err = '-';
     var first = !sources.length && !sinks.length ? loadLists() : Promise.resolve();
-    first.then(connect).then(getProxy).then(function (p) {
-      add('YouTube: ' + (title || f));
+    return first.then(connect).then(getProxy).then(function (p) {
+      return playlist(p, meta).then(function () { return p; });
+    }).then(function (p) {
+      add('YouTube: ' + ((meta && meta.title) || f));
       return tryOne(p, f).then(function (res) {
         add(res === 'bad' ? 'YouTube: playerul nu poate reda fisierul (' + f.split('.').pop() + ')' : 'YouTube: ' + state);
         return res;
       });
-    }).catch(function (e) { add('eroare: ' + (e && e.message || e)); }).then(function () { busy = false; });
+    }).catch(function (e) { add('eroare: ' + (e && e.message || e)); return 'bad'; }).then(function (r) { busy = false; return r; });
+  }
+
+  // pause / play through the player's button event (its arguments come from the catalog)
+  function button(action) {
+    var a = catalog.buttonEvent(action);
+    if (!a) { add(action + ': nu stiu butonul (vezi diagnosticul)'); return Promise.resolve(null); }
+    return getProxy().then(function (p) { return ctx.signals.call(p, 'sendButtonEvent', a, 4000); })
+      .then(function (r) { add(action + ': ' + short(r, 80)); return r; })
+      .catch(function (e) { add(action + ' eroare: ' + (e && e.message || e)); return null; });
   }
 
   return {
     play: play,
     playPath: playPath,
+    button: button,
+    state: function () { return state; },
+    catalogNotes: catalog.notes,
     lines: function () {
       return ['Stare player: ' + state, 'Fisier curent: ' + path, 'Ultima eroare player: ' + err, 'Conexiuni audio: ' + connsTxt].concat(lines);
     }

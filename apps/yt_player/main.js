@@ -12,6 +12,7 @@ var parkedMod = require('./kit/parked');
 var mediaCheck = require('./media_check');
 var rec = require('./kit/record');
 var audioTest = require('./audio_test');
+var ytUi = require('./yt_ui');
 
 // the test picture of the ytp-player tool (mgu-render draws it; the software path draws a black box)
 var VIDEO_ID = 1, VIDEO_PATH = '/dev/shm/mgu-video-ytplayer';
@@ -49,6 +50,7 @@ mgu.run({
     function allLines() {
       var live = ['## AUDIO LIVE (Test sunet / CarPlay)'];
       if (audio) audio.lines().forEach(function (x) { live = live.concat(wrap(x, 105)); });
+      if (audio) audio.catalogNotes().forEach(function (x) { live = live.concat(wrap('catalog: ' + x, 105)); });
       var yst = ytReq ? playerStatus() : null, yf = yst && yst.fetch;
       if (yf) {
         live.push('## YOUTUBE (' + yf.state + ')');
@@ -75,29 +77,73 @@ mgu.run({
     }
     runChecks();
 
-    ctx.ui.onClick('BTN_NEXT', function () { page = (page + 1) % pages(); });
     var audio = audioTest.create(ctx);
-    ctx.ui.onClick('BTN_SOUND', function () { page = 0; audio.play(); });
-    ctx.ui.onClick('BTN_RERUN', function () { page = 1; runChecks(); });
-    // YouTube test: ytp-player fetches the audio (yt-dlp) into the media engine's tmpfs; we play it when ready
-    var YT_QUERY = 'ytsearch1:Daft Punk Giorgio by Moroder official audio';
-    var ytReq = 0, ytPlayed = 0, ytLine = '', ytLast = 0;
-    ctx.ui.onClick('BTN_YT', function () {
-      page = 0;
-      ytReq = Date.now();
-      try { fs.writeFileSync(require('path').join(ctx.dataDir, 'yt-request.json'), JSON.stringify({ q: YT_QUERY, t: ytReq })); ytLine = 'YouTube: cerere trimisa...'; }
-      catch (e) { ytLine = 'YouTube: nu pot scrie cererea: ' + e.message; }
+    var ui = ytUi.create();
+    // view: 'player' (page 0), 'keys' (search keyboard), 'results'; page >= 1 = diagnostic
+    var view = 'player';
+    ctx.ui.onClick('BTN_NEXT', function () {          // Diagnostic: through the pages, then back to the player
+      if (view !== 'player') { view = 'player'; page = 1; return; }
+      page = (page + 1) % pages();
+    });
+    ctx.ui.onClick('BTN_SEARCH', function () { page = 0; view = 'keys'; });
+    ctx.ui.onClick('BTN_PAUSE', function () {
+      var st = audio.state();
+      audio.button(/PLAY(?!ER)|STATE_PLAY/.test(st) && !/PAUSE|STOP/.test(st) ? 'PAUSE' : 'PLAY');
+    });
+    ctx.ui.onClick('BTN_SKIP', function () { playIndex(qi + 1); });
+
+    // YouTube: ytp-player runs yt-dlp (search, or fetch the audio into the media engine's tmpfs); we play it
+    var ytReq = 0, ytOp = '', ytPlayed = 0, ytLine = '', ytLast = 0;
+    var results = [], qi = -1, now = null, endedAt = 0, wasPlaying = false;
+    function request(op, q) {
+      ytReq = Date.now(); ytOp = op;
+      try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-request.json'), JSON.stringify({ op: op, q: q, t: ytReq })); ytLine = op === 'search' ? 'Caut "' + q + '"...' : 'Descarc...'; }
+      catch (e) { ytLine = 'nu pot scrie cererea: ' + e.message; }
+    }
+    function playIndex(i) {
+      if (!results.length) { ytLine = 'Cauta intai ceva (butonul Cauta)'; return; }
+      qi = (i + results.length) % results.length;
+      now = results[qi];
+      view = 'player'; page = 0;
+      request('play', now.id);
+    }
+    ctx.onTap(function (x, y) {
+      if (page !== 0) return;
+      if (view === 'keys') {
+        var r = ui.tapKeys(x, y);
+        if (r === 'search') { results = []; qi = -1; view = 'results'; request('search', ui.text()); }
+        else if (r === 'back') view = 'player';
+      } else if (view === 'results') {
+        var i = ui.tapResults(x, y);
+        if (i >= 0) playIndex(i);
+      }
     });
     function ytWatch(st) {
       var f = st && st.fetch;
       if (!ytReq) return;
-      if (!f || f.t !== ytReq) { ytLine = 'YouTube: astept componenta YT Player video (0.6.0+)...'; return; }
-      var info = f.title ? f.title + ' | ' + (f.acodec || '?') + ' ' + (f.abr ? Math.round(f.abr) + ' kbps' : '') + ' ' + (f.asr ? f.asr + ' Hz' : '') : '';
-      if (f.state === 'descarc' || f.state === 'caut') ytLine = 'YouTube: descarc... ' + ((f.log || []).slice(-1)[0] || '');
-      else if (f.state === 'eroare') ytLine = 'YouTube eroare: ' + (f.error || '') + ' ' + ((f.log || []).slice(-1)[0] || '');
+      if (!f || f.t !== ytReq) { ytLine = 'astept componenta YT Player video (0.7.0+)...'; return; }
+      if (f.state === 'descarc' || f.state === 'caut') ytLine = (f.op === 'search' ? 'Caut... ' : 'Descarc ' + (now ? now.title : '') + '... ') + ((f.log || []).slice(-1)[0] || '');
+      else if (f.state === 'eroare') ytLine = 'eroare: ' + (f.error || '') + ' ' + ((f.log || []).slice(-1)[0] || '');
+      else if (f.state === 'gata' && f.op === 'search') { ytLine = f.results.length + ' rezultate'; if (!results.length) results = f.results; }
       else if (f.state === 'gata') {
-        ytLine = 'YouTube: ' + info;
-        if (ytPlayed !== ytReq) { ytPlayed = ytReq; audio.playPath(f.file, f.title); }
+        ytLine = (f.acodec || '?') + ' ' + (f.abr ? Math.round(f.abr) + ' kbps' : '') + ' ' + (f.asr ? f.asr + ' Hz' : '');
+        if (ytPlayed !== ytReq) {
+          ytPlayed = ytReq;
+          var meta = { id: f.id || (now && now.id), title: f.title || (now && now.title), artist: f.channel || (now && now.channel) };
+          if (!now) now = meta;
+          wasPlaying = false;
+          audio.playPath(f.file, meta);
+        }
+      }
+    }
+    // the song ended (PLAY then STOP, not a pause): the next one in the results
+    function autoNext() {
+      var st = audio.state();
+      var playing = /STATE_PLAY/.test(st);
+      if (playing) wasPlaying = true;
+      if (wasPlaying && /STATE_STOP/.test(st) && results.length && Date.now() - endedAt > 5000) {
+        endedAt = Date.now(); wasPlaying = false;
+        playIndex(qi + 1);
       }
     }
 
@@ -115,9 +161,13 @@ mgu.run({
       c.clear('#000000');
       if (page >= pages()) page = 0;
       // the YouTube fetch is watched on every page
-      if (ytReq && (!ytLast || Date.now() - ytLast > 1000)) { ytLast = Date.now(); ytWatch(playerStatus()); }
+      if (!ytLast || Date.now() - ytLast > 1000) { ytLast = Date.now(); if (ytReq) ytWatch(playerStatus()); autoNext(); }
 
-      if (page === 0) {
+      if (page === 0 && view === 'keys') {
+        ui.drawKeys(c, ytLine);
+      } else if (page === 0 && view === 'results') {
+        ui.drawResults(c, results, now && now.id, ytLine);
+      } else if (page === 0) {
         c.text('YT Player', 60, 80, 52, '#ffffff', { literal: true });
         var color = ok ? '#2ecc71' : '#f39c12';
         var label = ok ? 'PARCAT (P) - video permis' : (moving ? 'IN MERS - doar audio' : 'Pune in P pentru video');
@@ -128,14 +178,13 @@ mgu.run({
                60, 320, 38, '#bbbbbb', { literal: true });
         if (!ps || Date.now() - ps.lastRead > 1000) ps = { st: playerStatus(), lastRead: Date.now() };
         var st = ps.st;
-        var pl = !st ? 'ytp-player: nu ruleaza (Store > Outils)' :
-          (st.ok ? 'ytp-player ' + st.version + ': ' + st.w + 'x' + st.h + ' @ ' + st.fps + ' fps, cadre ' + st.frames : 'ytp-player: eroare ' + (st.error || '?'));
-        c.text(pl, 60, 390, 30, st && st.ok ? '#2ecc71' : '#f39c12', { literal: true });
-        var al = audio.lines();
-        for (var ai = 0; ai < al.length && ai < 3; ai++) c.text(fit(c, al[ai], 800, 22), 60, 432 + ai * 28, 22, '#5dade2', { literal: true });
-        var ev = al.slice(4);
-        if (ytLine) c.text(fit(c, ytLine, 800, 22), 60, 515, 22, '#ff5555', { literal: true });
-        else if (ev.length) c.text(fit(c, ev[ev.length - 1], 800, 22), 60, 515, 22, '#f5b041', { literal: true });
+        if (!st) c.text('Componenta YT Player video nu ruleaza (Store > Outils)', 60, 390, 28, '#f39c12', { literal: true });
+        var stt = audio.state().replace(/"|PLAYER_STATE_/g, '');
+        if (now) {
+          c.text(fit(c, now.title, 800, 34), 60, 395, 34, '#ffffff', { literal: true });
+          c.text(fit(c, (now.channel || now.artist || '') + (qi >= 0 ? '   ·   ' + (qi + 1) + '/' + results.length : '') + '   ·   ' + stt, 800, 26), 60, 435, 26, '#aab7c4', { literal: true });
+        } else c.text('Apasa "Cauta" si scrie ce vrei sa asculti', 60, 410, 30, '#aab7c4', { literal: true });
+        if (ytLine) c.text(fit(c, ytLine, 800, 22), 60, 490, 22, '#f5b041', { literal: true });
         // the picture: only while parked
         c.roundRect(900, 120, 640, 360, 16, '#111111');
         if (ok && st && st.ok) {
@@ -146,7 +195,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.10.3', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.11.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
