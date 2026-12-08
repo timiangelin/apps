@@ -1,26 +1,55 @@
 'use strict';
 /**
- * YT Player - etapa 1: ecran de test.
- * Arata viteza si treapta; imaginea e permisa doar cu masina oprita (kit/parked: peste 3 km/h = in mers).
- * Etapele urmatoare: redare video doar in parcare, audio si in mers.
+ * YT Player
+ *  - pagina 0: stare parcare/mers (imaginea va fi permisa doar parcat; kit/parked: peste 3 km/h = in mers)
+ *  - paginile 1..N: diagnostic video/audio al unitatii (media_check.js), salvat si in data/diag.txt
  */
+var fs = require('fs');
+var path = require('path');
 var mgu = require('./kit/mgu');
 var Car = require('./kit/car');
 var parkedMod = require('./kit/parked');
+var mediaCheck = require('./media_check');
 
 var W = 1600, H = 520;
+var LINE_H = 34, LINE_SIZE = 27, TOP = 112;
+var PER_PAGE = Math.floor((H - TOP - 10) / LINE_H);
+
+function fit(c, s, maxW, size) {
+  s = String(s);
+  if (c.textWidth(s, size, { literal: true }) <= maxW) return s;
+  while (s.length > 4 && c.textWidth(s + '...', size, { literal: true }) > maxW) s = s.slice(0, -1);
+  return s + '...';
+}
 
 mgu.run({
   start: function (ctx) {
-    var car = null;
-    var parked = null;
+    var car = null, parked = null;
     try {
       parked = parkedMod.watch(ctx, ctx.log);
       car = new Car(ctx, ['speed', 'gear']);
     } catch (e) {
       ctx.log.error('init failed: ' + (e && e.stack || e));
-      // nu iesim: o iesire conteaza ca un crash in masina
     }
+
+    var lines = null;          // diagnosticul, cand e gata
+    var page = 0;              // 0 = stare, 1.. = diagnostic
+    function pages() { return 1 + (lines ? Math.max(1, Math.ceil(lines.length / PER_PAGE)) : 1); }
+
+    try {
+      mediaCheck.collect(function (L) {
+        lines = L;
+        ctx.log.info('diagnostic: ' + L.length + ' linii');
+        try { fs.writeFileSync(path.join(ctx.dataDir, 'diag.txt'), L.join('\n') + '\n'); } catch (e) { ctx.log.warn('diag.txt: ' + e.message); }
+        L.forEach(function (x) { ctx.log.info('DIAG ' + x); });
+      });
+    } catch (e) {
+      lines = ['diagnostic esuat: ' + e.message];
+      ctx.log.error('diagnostic: ' + (e && e.stack || e));
+    }
+
+    ctx.ui.onClick('BTN_NEXT', function () { page = (page + 1) % pages(); });
+    ctx.ui.onClick('BTN_PREV', function () { page = (page - 1 + pages()) % pages(); });
 
     var last = null;
 
@@ -28,26 +57,35 @@ mgu.run({
       var d = car ? car.data() : {};
       var moving = parked ? parked.moving() : true;   // fara verificare = blocat
       var ok = !moving;
-
-      if (ok !== last) {
-        ctx.log.info(ok ? 'PARCAT - video permis' : 'IN MERS - video blocat');
-        last = ok;
-      }
+      if (ok !== last) { ctx.log.info(ok ? 'PARCAT - video permis' : 'IN MERS - video blocat'); last = ok; }
 
       var c = ctx.canvas(W, H);
       c.clear('#000000');
-      c.text('YT Player', 60, 90, 56, '#ffffff', { literal: true });
+      if (page >= pages()) page = 0;
 
-      var color = ok ? '#2ecc71' : '#f39c12';
-      var label = ok ? 'PARCAT - video permis' : 'IN MERS - doar audio';
-      c.roundRect(60, 150, W - 120, 160, 24, color);
-      c.text(label, W / 2, 255, 64, '#000000', { literal: true, align: 'center' });
-
-      var spd = (typeof d.speed === 'number') ? Math.round(d.speed) + ' km/h' : '-- km/h';
-      var stg = d.stage || '?';
-      c.text('Viteza: ' + spd + '    Treapta: ' + stg + (d.demo ? '   (DEMO)' : ''),
-             60, 420, 44, '#bbbbbb', { literal: true });
-
+      if (page === 0) {
+        c.text('YT Player', 60, 90, 56, '#ffffff', { literal: true });
+        var color = ok ? '#2ecc71' : '#f39c12';
+        var label = ok ? 'PARCAT - video permis' : 'IN MERS - doar audio';
+        c.roundRect(60, 150, W - 120, 160, 24, color);
+        c.text(label, W / 2, 255, 64, '#000000', { literal: true, align: 'center' });
+        var spd = (typeof d.speed === 'number') ? Math.round(d.speed) + ' km/h' : '-- km/h';
+        c.text('Viteza: ' + spd + '    Treapta: ' + (d.stage || '?') + (d.demo ? '   (DEMO)' : ''),
+               60, 400, 44, '#bbbbbb', { literal: true });
+        c.text(lines ? 'Diagnostic gata: apasa "Pagina urmatoare"' : 'Diagnostic in lucru...',
+               60, 475, 32, lines ? '#5dade2' : '#888888', { literal: true });
+      } else {
+        var total = pages() - 1;
+        c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
+        c.text('v0.2', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        var from = (page - 1) * PER_PAGE;
+        var chunk = (lines || ['Diagnostic in lucru...']).slice(from, from + PER_PAGE);
+        chunk.forEach(function (s, i) {
+          var head = s.charAt(0) === '#';
+          var col = head ? '#5dade2' : (s.indexOf('[DA]') === 0 ? '#2ecc71' : '#dddddd');
+          c.text(fit(c, head ? s.slice(2) : s, W - 120, LINE_SIZE), 60, TOP + i * LINE_H + LINE_SIZE, LINE_SIZE, col, { literal: true });
+        });
+      }
       return ctx.ui.image('MAIN_GFX', c);
     });
   }
