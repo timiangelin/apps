@@ -1,7 +1,7 @@
 #!/usr/bin/node
 'use strict';
 /**
- * ytp-player 0.5 (YT Player): a test picture for the video path, and test sounds for the audio path
+ * ytp-player 0.6 (YT Player): a test picture for the video path, and test sounds for the audio path
  * (test.mp3 / test.flac next to this file, copied to /dev/shm/ytp-test.* 0644 for the BMW media player).
  * The picture: Writes moving colour bars,
  * 640x360 I420 at 25 fps, into /dev/shm/mgu-video-ytplayer (mgu-render PROTOCOL.md, "Video":
@@ -141,7 +141,152 @@ function tick() {
 }
 
 setInterval(tick, Math.round(1000 / FPS));
+// ---------------------------------------------------------------------------------------------------------------
+// YouTube audio: the app asks by writing <its data dir>/yt-request.json {q, t}; we fetch the audio with yt-dlp
+// into /run/ytp-media/dl (the media engine sees that tmpfs) and report in status.json "fetch".
+// yt-dlp runs as the app's own uid, the one mgu-uplink lets out to the internet, and resolves names through the
+// lease's DNS servers (the unit's resolver does not reach the internet): a small Python wrapper does both.
+var path = require('path');
+var DL = MEDIA + '/dl';
+var fetch = { state: 'astept', t: 0 }, lastReq = 0, child = null, tools = null;
+
+function sh(cmd) { try { return cp.execSync(cmd, { timeout: 15000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch (e) { return ''; } }
+
+// python3 >= 3.9 (mgu-python or the unit's), node >= 20 (yt-dlp's JS runtime for YouTube), yt-dlp zipapp
+function findTools() {
+  var t = { python: null, node: null, ytdlp: null, notes: [] };
+  var pys = sh("find /var/opt /opt /usr/local/bin /usr/bin -maxdepth 5 \\( -name python3 -o -name 'python3.[0-9]*' \\) \\( -type f -o -type l \\) 2>/dev/null | grep -v -- '-config' | head -20").split('\n').filter(Boolean);
+  pys.some(function (p) {
+    var v = sh(p + " -c 'import sys,ssl;print(\"%d.%d\" % sys.version_info[:2])'");
+    var m = /^3\.(\d+)$/.exec(v);
+    if (m && +m[1] >= 9) { t.python = p; t.notes.push('python ' + v + ' ' + p); return true; }
+    if (v) t.notes.push('python vechi ' + v + ' ' + p);
+    return false;
+  });
+  var nodes = sh("find /var/opt /opt -maxdepth 5 -name node \\( -type f -o -type l \\) 2>/dev/null | head -20").split('\n').filter(Boolean);
+  nodes.some(function (p) {
+    var v = sh(p + ' --version'), m = /^v(\d+)/.exec(v);
+    if (m && +m[1] >= 20) { t.node = p; t.notes.push('node ' + v + ' ' + p); return true; }
+    return false;
+  });
+  ['/var/opt/ytp-player/yt-dlp', '/var/opt/jap-ridetube-d/current/ytdlp.pyz'].some(function (p) {
+    if (fs.existsSync(p)) { t.ytdlp = p; t.notes.push('yt-dlp ' + p); return true; }
+    return false;
+  });
+  return t;
+}
+
+var WRAP = [
+  'import sys, json, socket, struct, random',
+  'lease = json.load(open("/run/mgu-uplink/lease.json"))',
+  'DNS = lease.get("dns") or []',
+  '_orig = socket.getaddrinfo',
+  'def _q(host, srv):',
+  '    qid = random.randint(0, 65535)',
+  '    q = struct.pack(">HHHHHH", qid, 0x0100, 1, 0, 0, 0) + b"".join(bytes([len(p)]) + p.encode() for p in host.split(".")) + b"\\0" + struct.pack(">HH", 1, 1)',
+  '    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(3)',
+  '    try:',
+  '        s.sendto(q, (srv, 53)); d = s.recv(4096)',
+  '    finally:',
+  '        s.close()',
+  '    an = struct.unpack(">H", d[6:8])[0]; i = 12',
+  '    while d[i]: i += d[i] + 1',
+  '    i += 5; out = []',
+  '    for _ in range(an):',
+  '        if d[i] & 0xC0 == 0xC0: i += 2',
+  '        else:',
+  '            while d[i]: i += d[i] + 1',
+  '            i += 1',
+  '        ty, cl, ttl, ln = struct.unpack(">HHIH", d[i:i + 10]); i += 10',
+  '        if ty == 1 and ln == 4: out.append(socket.inet_ntoa(d[i:i + 4]))',
+  '        i += ln',
+  '    return out',
+  'def _resolve(host):',
+  '    for srv in DNS:',
+  '        try:',
+  '            r = _q(host, srv)',
+  '            if r: return r',
+  '        except Exception:',
+  '            pass',
+  '    raise socket.gaierror(socket.EAI_NONAME, "no address for " + host)',
+  'def getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):',
+  '    h = host.decode() if isinstance(host, bytes) else host',
+  '    if not h or h == "localhost" or all(c.isdigit() or c == "." for c in h) or ":" in h:',
+  '        return _orig(host, port, family, type, proto, flags)',
+  '    res = []',
+  '    for ip in _resolve(h):',
+  '        res += _orig(ip, port, socket.AF_INET, type, proto, flags)',
+  '    return res',
+  'socket.getaddrinfo = getaddrinfo',
+  'sys.path.insert(0, sys.argv[1])',
+  'import yt_dlp',
+  'sys.exit(yt_dlp.main(sys.argv[2:]))'
+].join('\n') + '\n';
+
+function setFetch(o) { fetch = o; }
+
+function startFetch(req, uid, gid) {
+  if (child) { try { child.kill('SIGKILL'); } catch (e) { /* */ } child = null; }
+  if (!tools || !tools.python || !tools.ytdlp) tools = findTools();
+  var f = { state: 'caut', t: req.t, q: req.q, tools: tools.notes, log: [] };
+  setFetch(f);
+  if (!tools.python || !tools.ytdlp) { f.state = 'eroare'; f.error = !tools.python ? 'lipseste python 3.9+' : 'lipseste yt-dlp'; return; }
+  if (!fs.existsSync('/run/mgu-uplink/lease.json')) { f.state = 'eroare'; f.error = 'fara internet (mgu-uplink: nicio conexiune)'; return; }
+  try {
+    try { fs.mkdirSync(DL, 493); } catch (e) { /* exists */ }
+    fs.chownSync(DL, uid, gid); fs.chmodSync(DL, 493);
+    fs.readdirSync(DL).forEach(function (x) { try { fs.unlinkSync(DL + '/' + x); } catch (e) { /* */ } });
+    fs.writeFileSync('/run/ytp-player/fetch.py', WRAP, { mode: 420 });
+  } catch (e) { f.state = 'eroare'; f.error = 'pregatire: ' + e.message; return; }
+  // best AAC first (the BMW player plays M4A from USB), then any best audio
+  var args = ['/run/ytp-player/fetch.py', tools.ytdlp, '--no-playlist', '--no-progress', '--no-cache-dir', '-f', '140/bestaudio[ext=m4a]/bestaudio',
+    '-o', DL + '/yt.%(ext)s', '--print', 'after_move:YTP %(filepath)s|%(title)s|%(acodec)s|%(abr)s|%(asr)s|%(ext)s', '--no-simulate'];
+  if (tools.node) args.push('--js-runtimes', 'node:' + tools.node);
+  args.push(req.q);
+  f.state = 'descarc';
+  var env = { HOME: DL, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', PYTHONIOENCODING: 'utf-8' };
+  try { child = cp.spawn(tools.python, args, { uid: uid, gid: gid, cwd: DL, env: env }); } catch (e) { f.state = 'eroare'; f.error = 'spawn: ' + e.message; return; }
+  function line(b) {
+    String(b).split('\n').filter(Boolean).forEach(function (l) {
+      var m = /^YTP (.+)$/.exec(l);
+      if (m) {
+        var p = m[1].split('|');
+        f.file = p[0]; f.title = p[1]; f.acodec = p[2]; f.abr = p[3]; f.asr = p[4]; f.ext = p[5];
+      } else { f.log.push(l.slice(0, 200)); if (f.log.length > 8) f.log.shift(); }
+    });
+  }
+  child.stdout.on('data', line); child.stderr.on('data', line);
+  var kid = child;
+  var timer = setTimeout(function () { try { kid.kill('SIGKILL'); } catch (e) { /* */ } }, 180000);
+  child.on('close', function (code) {
+    clearTimeout(timer);
+    if (kid !== child) return;
+    child = null;
+    if (f.file && fs.existsSync(f.file)) {
+      try { fs.chmodSync(f.file, 420); f.size = fs.statSync(f.file).size; } catch (e) { /* */ }
+      f.state = 'gata';
+    } else { f.state = 'eroare'; f.error = 'yt-dlp a iesit cu ' + code; }
+  });
+}
+
+// the app's request file (any app data dir; the owner of that dir is the uid that gets internet)
+function pollRequest() {
+  var base = '/var/opt/public/oap';
+  var dirs; try { dirs = fs.readdirSync(base); } catch (e) { return; }
+  dirs.forEach(function (d) {
+    var file = base + '/' + d + '/data/yt-request.json', req;
+    try { req = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return; }
+    if (!req || !req.t || req.t <= lastReq || typeof req.q !== 'string') return;
+    lastReq = req.t;
+    var st = fs.statSync(base + '/' + d + '/data');
+    var q = req.q.slice(0, 200);
+    if (!/^(ytsearch\d*:|https:\/\/(www\.|m\.|music\.)?youtube\.com\/|https:\/\/youtu\.be\/)/.test(q)) q = 'ytsearch1:' + q;
+    startFetch({ t: req.t, q: q }, st.uid, st.gid);
+  });
+}
+setInterval(pollRequest, 1000);
+
 setInterval(function () {
-  status({ version: '0.5.0', tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, t: Date.now() });
-}, 2000);
+  status({ version: '0.6.0', tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+}, 1000);
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });

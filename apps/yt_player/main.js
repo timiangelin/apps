@@ -72,7 +72,27 @@ mgu.run({
     var audio = audioTest.create(ctx);
     ctx.ui.onClick('BTN_SOUND', function () { page = 0; audio.play(); });
     ctx.ui.onClick('BTN_RERUN', function () { page = 1; runChecks(); });
-    ctx.ui.onClick('BTN_PREV', function () { page = (page - 1 + pages()) % pages(); });
+    // YouTube test: ytp-player fetches the audio (yt-dlp) into the media engine's tmpfs; we play it when ready
+    var YT_QUERY = 'ytsearch1:Daft Punk Giorgio by Moroder official audio';
+    var ytReq = 0, ytPlayed = 0, ytLine = '', ytLast = 0;
+    ctx.ui.onClick('BTN_YT', function () {
+      page = 0;
+      ytReq = Date.now();
+      try { fs.writeFileSync(require('path').join(ctx.dataDir, 'yt-request.json'), JSON.stringify({ q: YT_QUERY, t: ytReq })); ytLine = 'YouTube: cerere trimisa...'; }
+      catch (e) { ytLine = 'YouTube: nu pot scrie cererea: ' + e.message; }
+    });
+    function ytWatch(st) {
+      var f = st && st.fetch;
+      if (!ytReq) return;
+      if (!f || f.t !== ytReq) { ytLine = 'YouTube: astept componenta YT Player video (0.6.0+)...'; return; }
+      var info = f.title ? f.title + ' | ' + (f.acodec || '?') + ' ' + (f.abr ? Math.round(f.abr) + ' kbps' : '') + ' ' + (f.asr ? f.asr + ' Hz' : '') : '';
+      if (f.state === 'descarc' || f.state === 'caut') ytLine = 'YouTube: descarc... ' + ((f.log || []).slice(-1)[0] || '');
+      else if (f.state === 'eroare') ytLine = 'YouTube eroare: ' + (f.error || '') + ' ' + ((f.log || []).slice(-1)[0] || '');
+      else if (f.state === 'gata') {
+        ytLine = 'YouTube: ' + info;
+        if (ytPlayed !== ytReq) { ytPlayed = ytReq; audio.playPath(f.file, f.title); }
+      }
+    }
 
     var last = null;
     var ps = null;
@@ -87,6 +107,8 @@ mgu.run({
       var c = ctx.canvas(W, H);
       c.clear('#000000');
       if (page >= pages()) page = 0;
+      // the YouTube fetch is watched on every page
+      if (ytReq && (!ytLast || Date.now() - ytLast > 1000)) { ytLast = Date.now(); ytWatch(playerStatus()); }
 
       if (page === 0) {
         c.text('YT Player', 60, 80, 52, '#ffffff', { literal: true });
@@ -97,7 +119,7 @@ mgu.run({
         var spd = (typeof d.speed === 'number') ? Math.round(d.speed) + ' km/h' : '-- km/h';
         c.text('Viteza: ' + spd + '    Treapta: ' + (d.stage || '?') + (d.demo ? '   (DEMO)' : ''),
                60, 320, 38, '#bbbbbb', { literal: true });
-        if (!ps || Date.now() - ps.lastRead > 2000) ps = { st: playerStatus(), lastRead: Date.now() };
+        if (!ps || Date.now() - ps.lastRead > 1000) ps = { st: playerStatus(), lastRead: Date.now() };
         var st = ps.st;
         var pl = !st ? 'ytp-player: nu ruleaza (Store > Outils)' :
           (st.ok ? 'ytp-player ' + st.version + ': ' + st.w + 'x' + st.h + ' @ ' + st.fps + ' fps, cadre ' + st.frames : 'ytp-player: eroare ' + (st.error || '?'));
@@ -105,7 +127,8 @@ mgu.run({
         var al = audio.lines();
         for (var ai = 0; ai < al.length && ai < 3; ai++) c.text(fit(c, al[ai], 800, 22), 60, 432 + ai * 28, 22, '#5dade2', { literal: true });
         var ev = al.slice(4);
-        if (ev.length) c.text(fit(c, ev[ev.length - 1], 800, 22), 60, 515, 22, '#f5b041', { literal: true });
+        if (ytLine) c.text(fit(c, ytLine, 800, 22), 60, 515, 22, '#ff5555', { literal: true });
+        else if (ev.length) c.text(fit(c, ev[ev.length - 1], 800, 22), 60, 515, 22, '#f5b041', { literal: true });
         // the picture: only while parked
         c.roundRect(900, 120, 640, 360, 16, '#111111');
         if (ok && st && st.ok) {
@@ -116,7 +139,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.9.3', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.10.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {

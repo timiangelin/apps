@@ -1,8 +1,8 @@
 {
   "id": "yt_player",
   "title": "YT Player",
-  "description": "Etapa 6: test de sunet cu conectare la managerul audio (connect) + playerul media BMW.",
-  "version": "0.9.3",
+  "description": "Etapa 7: sunet de pe YouTube prin playerul media BMW (test cu o piesa fixa).",
+  "version": "0.10.0",
   "vendor": "timiangelin",
   "loggingId": "OAY1",
   "iconGlyph": "YT",
@@ -48,8 +48,8 @@
       "title": "YT Player",
       "buttons": [
         [
-          "BTN_PREV",
-          "Inapoi"
+          "BTN_YT",
+          "Test YouTube"
         ],
         [
           "BTN_NEXT",

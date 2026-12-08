@@ -220,8 +220,23 @@ function create(ctx) {
   // show the connections from the start
   getAm().catch(function (e) { connsTxt = 'indisponibil: ' + (e && e.message || e); });
 
+  // a fetched YouTube file: connect, then playFile on it (no file list to try)
+  function playPath(f, title) {
+    if (busy) return;
+    busy = true; err = '-';
+    var first = !sources.length && !sinks.length ? loadLists() : Promise.resolve();
+    first.then(connect).then(getProxy).then(function (p) {
+      add('YouTube: ' + (title || f));
+      return tryOne(p, f).then(function (res) {
+        add(res === 'bad' ? 'YouTube: playerul nu poate reda fisierul (' + f.split('.').pop() + ')' : 'YouTube: ' + state);
+        return res;
+      });
+    }).catch(function (e) { add('eroare: ' + (e && e.message || e)); }).then(function () { busy = false; });
+  }
+
   return {
     play: play,
+    playPath: playPath,
     lines: function () {
       return ['Stare player: ' + state, 'Fisier curent: ' + path, 'Ultima eroare player: ' + err, 'Conexiuni audio: ' + connsTxt].concat(lines);
     }
