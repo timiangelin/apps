@@ -19,7 +19,7 @@
     {
       "id": "ytp-probe",
       "path": "tools/ytp-probe",
-      "version": "0.9.0",
+      "version": "0.9.1",
       "title": "YT Player probe",
       "description": "Citeste starea sistemului pentru YT Player (drumul sunetului, dispozitive, grupuri) la 30 s si o scrie in /run/ytp-probe. Nu modifica nimic.",
       "mguHmi": [

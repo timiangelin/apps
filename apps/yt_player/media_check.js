@@ -60,7 +60,7 @@ function collect(cb, opts) {
   }
 
   add('# COMPONENTA ytp-probe (root)');
-  var pr = read('/run/ytp-probe/status.txt', 8000);
+  var pr = read('/run/ytp-probe/status.txt', 40000);
   if (pr) pr.split('\n').filter(function (x) { return x.trim(); }).forEach(function (x) { add(x.charAt(0) === '#' ? '## ' + x.slice(2) : x); });
   else add('[nu] nu ruleaza - instaleaz-o din Store (YT Player probe)');
 

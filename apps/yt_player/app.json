@@ -2,7 +2,7 @@
   "id": "yt_player",
   "title": "YT Player",
   "description": "Etapa 4: test de sunet prin playerul media BMW (OapGenericMedia).",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "vendor": "timiangelin",
   "loggingId": "OAY1",
   "iconGlyph": "YT",
