@@ -33,8 +33,9 @@ CNJS
 var fs = require("fs"), path = require("path"), rt = process.env.RT;
 fs.readdirSync(rt).filter(function (f) { return /\.js$/.test(f); }).forEach(function (f) {
   var t; try { t = fs.readFileSync(path.join(rt, f), "utf8"); } catch (e) { return; }
-  var re = /callMethod\(\s*['"](connect|disconnect)['"]/g, m, n = 0;
-  while ((m = re.exec(t)) && n < 3) {
+  (t.match(/\b(SOURCE_ID|SINK_ID|SOURCE_NAME|SINK_NAME)\s*=\s*[^;,\n]{1,60}/g) || []).slice(0, 6).forEach(function (c) { console.log("  RT_CONST " + c.replace(/\s+/g, " ")); });
+  var re = /callMethod\(\s*['"](connect)['"]/g, m, n = 0;
+  while ((m = re.exec(t)) && n < 1) {
     n++;
     console.log("  [" + f + " " + m[1] + "] " + t.slice(Math.max(0, m.index - 450), m.index + 300).replace(/\s+/g, " "));
   }

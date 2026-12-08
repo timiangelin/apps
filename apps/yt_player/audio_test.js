@@ -1,68 +1,155 @@
 'use strict';
 /**
- * audio_test.js - plays the ytp-player test sound through the BMW media player
- * (de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer, instance OapGenericMedia):
- * playFile(path, languageCode). Reports every step, the player state and errors as lines for the screen.
+ * audio_test.js - plays the ytp-player test sound through the BMW media player.
+ * Order (as the car's audio stack wants it):
+ *   1. audio manager (org.genivi.am.commandinterface.CommandControl, instance 1):
+ *      connect(sourceID = the OapGenericMedia player's source, sinkID = the speakers) -> mainConnectionID
+ *   2. MediaPlayer (instance OapGenericMedia): playFile(path, languageCode)
+ * Source / sink: the constants the ytp-probe report found (RT_CONST SOURCE_ID / SINK_ID), else by name from
+ * getListMainSources / getListMainSinks, else the sink of a connection already playing.
+ * Every step, the player state and the audio manager's connections are reported as lines for the screen.
  */
+var fs = require('fs');
 var IFACE = 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer';
 var INSTANCE = 'OapGenericMedia';
 var AM = 'org.genivi.am.commandinterface.CommandControl';
 
-function short(v) {
+function short(v, n) {
   var t;
   try { t = JSON.stringify(v); } catch (e) { t = String(v); }
-  return t && t.length > 400 ? t.slice(0, 400) + '..' : t;
+  n = n || 400;
+  return t && t.length > n ? t.slice(0, n) + '..' : t;
+}
+
+function num(s) {
+  if (typeof s === 'number') return s;
+  var m = /^\s*(0x[0-9a-f]+|\d+)\s*$/i.exec(String(s || ''));
+  return m ? parseInt(m[1], m[1].indexOf('x') > 0 ? 16 : 10) : null;
+}
+
+// the first array inside a method's answer (listMainSources, listMainSinks, ...)
+function arr(r) {
+  if (Array.isArray(r)) return r;
+  if (r && typeof r === 'object') for (var k in r) if (Array.isArray(r[k])) return r[k];
+  return [];
+}
+
+// SOURCE_ID / SINK_ID as the ytp-probe report found them in RideTube's code
+function probeConsts() {
+  var out = {};
+  try {
+    var t = fs.readFileSync('/run/ytp-probe/status.txt', 'utf8');
+    var re = /RT_CONST (SOURCE_ID|SINK_ID)\s*=\s*([^\s;,]+)/g, m;
+    while ((m = re.exec(t))) if (out[m[1]] == null && num(m[2]) != null) out[m[1]] = num(m[2]);
+  } catch (e) { /* */ }
+  return out;
 }
 
 function create(ctx) {
-  var px = null, lines = [], files = ['/dev/shm/ytp-test.mp3', '/dev/shm/ytp-test.flac'], next = 0, busy = false;
-  var state = '-', path = '-', err = '-', conns = '-';
-  // the audio manager's main connections (source -> sink): shows which source plays now, e.g. CarPlay's
-  if (ctx.signals && ctx.signals.proxy) {
-    ctx.signals.proxy(AM, '1').then(function (p) {
-      try { ctx.signals.on(p, 'listOfMainConnections', function (v) { conns = short(v); add('conexiuni: ' + conns); }, ctx.log); }
-      catch (e) { conns = 'eroare ' + e.message; }
-    }).catch(function (e) { conns = 'indisponibil: ' + (e && e.message || e); });
+  var px = null, am = null, lines = [], files = ['/dev/shm/ytp-test.mp3', '/dev/shm/ytp-test.flac'], next = 0, busy = false;
+  var state = '-', path = '-', err = '-', conns = [], connsTxt = '-', sources = [], sinks = [];
+  function add(s) { lines.push(new Date().toISOString().slice(11, 19) + ' ' + s); if (lines.length > 14) lines.shift(); ctx.log.info('AUDIO ' + s); }
+
+  function getAm() {
+    if (am) return Promise.resolve(am);
+    if (!ctx.signals || !ctx.signals.proxy) return Promise.reject(new Error('signals.proxy lipsa'));
+    return ctx.signals.proxy(AM, '1').then(function (p) {
+      am = p;
+      try {
+        ctx.signals.on(p, 'listOfMainConnections', function (v) {
+          conns = Array.isArray(v) ? v : arr(v);
+          connsTxt = conns.map(function (c) { return c.mainConnectionID + ': ' + c.sourceID + '->' + c.sinkID + ' ' + String(c.connectionState || '').replace('CS_', ''); }).join(' | ') || '(niciuna)';
+        }, ctx.log);
+      } catch (e) { connsTxt = 'eroare ' + e.message; }
+      return p;
+    });
   }
-  function add(s) { lines.push(new Date().toISOString().slice(11, 19) + ' ' + s); if (lines.length > 12) lines.shift(); ctx.log.info('AUDIO ' + s); }
+
+  function loadLists() {
+    return getAm().then(function (p) {
+      return ctx.signals.call(p, 'getListMainSources', {}, 4000).then(function (r) {
+        sources = arr(r);
+        add('surse (' + sources.length + '): ' + sources.map(function (s) { return s.sourceID + '=' + s.name; }).join(' ').slice(0, 600));
+      }).catch(function (e) { add('getListMainSources: ' + (e && e.message || e)); }).then(function () {
+        return ctx.signals.call(p, 'getListMainSinks', {}, 4000);
+      }).then(function (r) {
+        if (!r) return;
+        sinks = arr(r);
+        add('difuzoare (' + sinks.length + '): ' + sinks.map(function (s) { return s.sinkID + '=' + s.name; }).join(' ').slice(0, 600));
+      }).catch(function (e) { add('getListMainSinks: ' + (e && e.message || e)); });
+    });
+  }
+
+  // which source / sink to connect
+  function pick() {
+    var k = probeConsts(), src = k.SOURCE_ID, sink = k.SINK_ID, why = [];
+    if (src != null) why.push('sursa din RideTube');
+    if (src == null) {
+      var s = sources.filter(function (x) { return /OapGenericMedia/i.test(x.name); })[0] ||
+              sources.filter(function (x) { return /oap/i.test(x.name) && /media/i.test(x.name); })[0];
+      if (s) { src = s.sourceID; why.push('sursa dupa nume ' + s.name); }
+    }
+    if (sink != null) why.push('difuzoare din RideTube');
+    if (sink == null) {
+      var d = sinks.filter(function (x) { return /main|speaker|amp|cabin|front/i.test(x.name); })[0];
+      if (d) { sink = d.sinkID; why.push('difuzoare dupa nume ' + d.name); }
+      else if (conns.length) { sink = conns[0].sinkID; why.push('difuzoare din conexiunea ' + conns[0].mainConnectionID); }
+    }
+    return { src: src, sink: sink, why: why.join(', ') };
+  }
 
   function getProxy() {
     if (px) return Promise.resolve(px);
     if (!ctx.signals || !ctx.signals.proxy) return Promise.reject(new Error('signals.proxy lipsa'));
-    add('proxy ' + INSTANCE + '...');
     return ctx.signals.proxy(IFACE, INSTANCE).then(function (p) {
       px = p;
-      add('proxy OK');
       try { ctx.signals.on(p, 'playerState', function (v) { state = short(v); }, ctx.log); } catch (e) { add('playerState: ' + e.message); }
       try { ctx.signals.on(p, 'currentItemPath', function (v) { path = short(v); }, ctx.log); } catch (e) { /* */ }
       try { ctx.signals.on(p, 'playbackErrorEvent', function (v) { err = short(v); add('playbackError ' + err); }, ctx.log); } catch (e) { /* */ }
-      try { ctx.signals.onAvailable(p, function (a) { add('player ' + (a ? 'disponibil' : 'indisponibil')); }); } catch (e) { /* */ }
       return p;
     });
+  }
+
+  function connect() {
+    var c = pick();
+    add('ales: sursa ' + c.src + ' -> difuzoare ' + c.sink + ' (' + (c.why || 'nimic gasit') + ')');
+    if (c.src == null || c.sink == null) return Promise.resolve(null);
+    var have = conns.filter(function (x) { return x.sourceID === c.src; })[0];
+    if (have) { add('deja conectat: conexiunea ' + have.mainConnectionID); return Promise.resolve(have.mainConnectionID); }
+    return getAm().then(function (p) {
+      add('connect(' + c.src + ', ' + c.sink + ')');
+      return ctx.signals.call(p, 'connect', { sourceID: c.src, sinkID: c.sink }, 5000);
+    }).then(function (r) {
+      add('connect raspuns: ' + short(r, 200));
+      return new Promise(function (res) { setTimeout(function () { res(r && r.mainConnectionID); }, 400); });
+    }).catch(function (e) { add('connect eroare: ' + (e && e.message || e)); return null; });
   }
 
   function play() {
     if (busy) return;
     busy = true;
     var f = files[next % files.length]; next++;
-    getProxy().then(function (p) {
+    var first = !sources.length && !sinks.length ? loadLists() : Promise.resolve();
+    first.then(connect).then(getProxy).then(function (p) {
       add('playFile ' + f);
-      // languageCode: the type's first value is tried as a number, then as a struct
       return ctx.signals.call(p, 'playFile', { path: f, languageCode: 0 }, 6000).catch(function (e) {
         add('incercare 1: ' + (e && e.message || e));
         return ctx.signals.call(p, 'playFile', { path: f, languageCode: { languageCode: 0 } }, 6000);
       });
     }).then(function (r) {
-      add('raspuns: ' + short(r));
+      add('playFile raspuns: ' + short(r));
     }).catch(function (e) {
       add('eroare: ' + (e && e.message || e));
     }).then(function () { busy = false; });
   }
 
+  // show the connections from the start
+  getAm().catch(function (e) { connsTxt = 'indisponibil: ' + (e && e.message || e); });
+
   return {
     play: play,
     lines: function () {
-      return ['Stare player: ' + state, 'Fisier curent: ' + path, 'Ultima eroare player: ' + err, 'Conexiuni audio: ' + conns].concat(lines);
+      return ['Stare player: ' + state, 'Fisier curent: ' + path, 'Ultima eroare player: ' + err, 'Conexiuni audio: ' + connsTxt].concat(lines);
     }
   };
 }

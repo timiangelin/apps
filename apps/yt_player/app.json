@@ -1,8 +1,8 @@
 {
   "id": "yt_player",
   "title": "YT Player",
-  "description": "Etapa 5: test de sunet prin playerul media BMW + conexiunile managerului audio.",
-  "version": "0.7.0",
+  "description": "Etapa 6: test de sunet cu conectare la managerul audio (connect) + playerul media BMW.",
+  "version": "0.8.0",
   "vendor": "timiangelin",
   "loggingId": "OAY1",
   "iconGlyph": "YT",
@@ -32,7 +32,9 @@
       "listOfMainConnections": "rs",
       "_methods": [
         "connect",
-        "disconnect"
+        "disconnect",
+        "getListMainSources",
+        "getListMainSinks"
       ]
     }
   },
