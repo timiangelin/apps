@@ -44,7 +44,19 @@ function interesting(list, re) { return (list || []).filter(function (n) { retur
 /** cb(lines) - fiecare linie e un string scurt */
 function collect(cb) {
   var L = [];
-  function add(s) { L.push(String(s)); }
+  function add(s) {
+    // liniile lungi se impart, ca sa nu fie taiate pe ecran
+    s = String(s);
+    var first = true;
+    while (s.length > 105) {
+      var cut = s.lastIndexOf(' ', 105);
+      if (cut < 20) cut = 105;
+      L.push((first ? '' : '    ') + s.slice(0, cut));
+      s = s.slice(cut).replace(/^\s+/, '');
+      first = false;
+    }
+    L.push((first ? '' : '    ') + s);
+  }
 
   // --- sistem
   add('# SISTEM');
@@ -119,6 +131,45 @@ function collect(cb) {
     if (v4.length) add(n + ': ' + v4.join(' '));
   });
 
+
+  // --- v0.3: detalii pentru calea video
+  add('# DREPTURI');
+  var groups = '?';
+  try { groups = process.getgroups().join(','); } catch (e) { /* */ }
+  add('grupuri: ' + groups);
+  ['/dev/dri/renderD128', '/dev/dri/card0', '/dev/snd/pcmC0D0p', '/dev/snd/pcmC0D1p', '/dev/snd/controlC0'].forEach(function (d) {
+    var r = false, w = false;
+    try { fs.accessSync(d, fs.constants.R_OK); r = true; } catch (e) { /* */ }
+    try { fs.accessSync(d, fs.constants.W_OK); w = true; } catch (e) { /* */ }
+    add((r && w ? '[DA] ' : '[nu] ') + d + ' citire:' + (r ? 'da' : 'nu') + ' scriere:' + (w ? 'da' : 'nu'));
+  });
+
+  add('# VA-API / DECODARE HW');
+  var vaLibs = interesting(ls('/usr/lib') || [], /^libva|^libmfx|^libigdgmm|^libmedia/);
+  add('libva: ' + (vaLibs.join(' ') || '-'));
+  ['/usr/lib/dri', '/usr/lib64/dri', '/usr/lib/x86_64-linux-gnu/dri'].forEach(function (d) {
+    var f = ls(d); if (f) add(d + ': ' + f.join(' '));
+  });
+  var av = interesting(ls('/usr/lib') || [], /^lib(avcodec|avformat|avutil|swscale|swresample|avfilter|avdevice)\.so\.\d/);
+  add('ffmpeg libs: ' + (av.join(' ') || '-'));
+  var libc = interesting((ls('/lib') || []).concat(ls('/lib64') || []), /^libc-|^ld-linux|^libstdc\+\+/);
+  add('libc: ' + (libc.join(' ') || '-'));
+  add('node ABI ' + process.versions.modules + ' | v8 ' + process.versions.v8 + ' | openssl ' + process.versions.openssl);
+
+  add('# AFISARE');
+  ['/run/mgu-renderd', '/run/mgu-render', '/run/cluster-render', '/run/jap-ridetube-media', '/run/user', '/run/weston', '/dev/shm/cluster-render', '/dev/shm/mgu-renderd'].forEach(function (d) {
+    var f = ls(d); if (f) add(d + ': ' + (f.slice(0, 10).join(' ') || '(gol)'));
+  });
+  var runAll = ls('/run') || [];
+  add('/run (toate): ' + runAll.join(' '));
+
+  add('# RETEA / DNS');
+  var rc = read('/etc/resolv.conf', 300);
+  add('resolv.conf: ' + (rc ? rc.replace(/\s+/g, ' ').trim() : 'lipsa'));
+  ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'ALL_PROXY'].forEach(function (k) {
+    if (process.env[k]) add(k + '=' + process.env[k]);
+  });
+
   // --- comenzi (asincron, cu timeout)
   var steps = [];
   if (which('gst-inspect-1.0')) steps.push(function (next) {
@@ -138,6 +189,27 @@ function collect(cb) {
       next();
     });
   });
+
+  function tcp(host, port, label) {
+    steps.push(function (next) {
+      var done = false;
+      function fin(t) { if (done) return; done = true; add(label + ': ' + t); next(); }
+      try {
+        var sock = require('net').connect({ host: host, port: port });
+        sock.setTimeout(5000);
+        sock.on('connect', function () { sock.destroy(); fin('conexiune OK'); });
+        sock.on('timeout', function () { sock.destroy(); fin('timeout'); });
+        sock.on('error', function (e) { fin(e.code || e.message); });
+      } catch (e) { fin(e.message); }
+    });
+  }
+  steps.push(function (next) {
+    require('dns').lookup('www.google.com', function (err, addr) {
+      add('dns.lookup google: ' + (err ? (err.code || err.message) : addr)); next();
+    });
+  });
+  tcp('8.8.8.8', 53, 'TCP 8.8.8.8:53 (internet fara DNS)');
+  tcp('172.20.10.1', 53, 'TCP 172.20.10.1:53 (DNS telefon)');
   steps.push(function (next) {
     add('# INTERNET');
     var done = false;

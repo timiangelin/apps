@@ -1,8 +1,8 @@
 {
   "id": "yt_player",
   "title": "YT Player",
-  "description": "Etapa 2: ecran parcare/mers + diagnostic video/audio al unitatii.",
-  "version": "0.2.0",
+  "description": "Etapa 2b: ecran parcare/mers + diagnostic video/audio al unitatii.",
+  "version": "0.3.0",
   "vendor": "timiangelin",
   "loggingId": "OAY1",
   "iconGlyph": "YT",
