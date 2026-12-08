@@ -1,5 +1,5 @@
 #!/bin/sh
-# ytp-probe 0.6: reads what YT Player needs to know about the head unit and writes it to
+# ytp-probe 0.7: reads what YT Player needs to know about the head unit and writes it to
 # /run/ytp-probe/status.txt (0644) every 30 s. Read-only: it changes nothing.
 # AUDIO first: which sound devices are open, by which process, at what rate and channel count
 # (play music over CarPlay to see the path that sounds right). Never exits.
@@ -73,6 +73,14 @@ MPJS
     echo
   fi
   for d in /etc /opt /usr/share; do find $d -maxdepth 5 \( -iname '*mediaplayer*' -o -iname '*vsomeip*' \) 2>/dev/null; done | awk 'NR<=15' | sed 's/^/  fisier: /'
+  echo "## RIDETUBE: ce apeleaza (doar nume)"
+  if [ -d "$RT" ]; then
+    cat $RT/*.js 2>/dev/null | grep -o -E "(callMethod|call|setValue|subscribe|buildProxy|proxy)\(\s*[A-Za-z_.]*,?\s*['\"][A-Za-z0-9_.]+['\"]" | sed -E "s/\s+//g" | sort | uniq -c | sort -rn | awk 'NR<=40' | sed 's/^/  /'
+    cat $RT/*.js 2>/dev/null | grep -o -E "['\"](OapGeneric[A-Za-z]*|[A-Za-z]*([Ss]ource|[Ff]ocus|[Aa]udio[A-Z][A-Za-z]*|[Ee]ntertainment[A-Z][A-Za-z]*))['\"]" | tr -d "'\"" | sort -u | awk 'NR<=40' | tr '\n' ' ' | sed 's/^/  nume: /'
+    echo
+    cat $RT/component.json 2>/dev/null | tr -d '\n' | cut -c1-600 | sed 's/^/  component: /'
+    echo
+  fi
   echo "## RIDETUBE MEDIA (fisierele audio pe care le da playerului BMW)"
   for f in /run/jap-ridetube-media/* /run/jap-ridetube-media/*/*; do
     [ -f "$f" ] || continue

@@ -73,7 +73,8 @@ mgu.run({
     ctx.loop('MAIN', 10, function () {
       var d = car ? car.data() : {};
       var moving = parked ? parked.moving() : true;   // fara verificare = blocat
-      var ok = !moving;
+      // imaginea doar in P: oprit la semafor in D nu e parcat
+      var ok = !moving && d.stage === 'P';
       if (ok !== last) { ctx.log.info(ok ? 'PARCAT - video permis' : 'IN MERS - video blocat'); last = ok; }
 
       var c = ctx.canvas(W, H);
@@ -83,7 +84,7 @@ mgu.run({
       if (page === 0) {
         c.text('YT Player', 60, 80, 52, '#ffffff', { literal: true });
         var color = ok ? '#2ecc71' : '#f39c12';
-        var label = ok ? 'PARCAT - video permis' : 'IN MERS - doar audio';
+        var label = ok ? 'PARCAT (P) - video permis' : (moving ? 'IN MERS - doar audio' : 'Pune in P pentru video');
         c.roundRect(60, 120, 780, 130, 24, color);
         c.text(label, 450, 205, 48, '#000000', { literal: true, align: 'center' });
         var spd = (typeof d.speed === 'number') ? Math.round(d.speed) + ' km/h' : '-- km/h';
@@ -108,7 +109,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.6', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.6.1', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = (lines || ['Diagnostic in lucru...']).slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
