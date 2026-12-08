@@ -6,17 +6,25 @@
  */
 var IFACE = 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer';
 var INSTANCE = 'OapGenericMedia';
+var AM = 'org.genivi.am.commandinterface.CommandControl';
 
 function short(v) {
   var t;
   try { t = JSON.stringify(v); } catch (e) { t = String(v); }
-  return t && t.length > 160 ? t.slice(0, 160) + '..' : t;
+  return t && t.length > 400 ? t.slice(0, 400) + '..' : t;
 }
 
 function create(ctx) {
   var px = null, lines = [], files = ['/dev/shm/ytp-test.mp3', '/dev/shm/ytp-test.flac'], next = 0, busy = false;
-  var state = '-', path = '-', err = '-';
-  function add(s) { lines.push(new Date().toISOString().slice(11, 19) + ' ' + s); if (lines.length > 9) lines.shift(); ctx.log.info('AUDIO ' + s); }
+  var state = '-', path = '-', err = '-', conns = '-';
+  // the audio manager's main connections (source -> sink): shows which source plays now, e.g. CarPlay's
+  if (ctx.signals && ctx.signals.proxy) {
+    ctx.signals.proxy(AM, '1').then(function (p) {
+      try { ctx.signals.on(p, 'listOfMainConnections', function (v) { conns = short(v); add('conexiuni: ' + conns); }, ctx.log); }
+      catch (e) { conns = 'eroare ' + e.message; }
+    }).catch(function (e) { conns = 'indisponibil: ' + (e && e.message || e); });
+  }
+  function add(s) { lines.push(new Date().toISOString().slice(11, 19) + ' ' + s); if (lines.length > 12) lines.shift(); ctx.log.info('AUDIO ' + s); }
 
   function getProxy() {
     if (px) return Promise.resolve(px);
@@ -54,7 +62,7 @@ function create(ctx) {
   return {
     play: play,
     lines: function () {
-      return ['Stare player: ' + state, 'Fisier curent: ' + path, 'Ultima eroare player: ' + err].concat(lines);
+      return ['Stare player: ' + state, 'Fisier curent: ' + path, 'Ultima eroare player: ' + err, 'Conexiuni audio: ' + conns].concat(lines);
     }
   };
 }

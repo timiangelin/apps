@@ -43,7 +43,14 @@ mgu.run({
 
     var lines = null;          // diagnosticul, cand e gata
     var page = 0;              // 0 = stare, 1.. = diagnostic
-    function pages() { return 1 + (lines ? Math.max(1, Math.ceil(lines.length / PER_PAGE)) : 1); }
+    function pages() { return 1 + Math.max(1, Math.ceil(allLines().length / PER_PAGE)); }
+    // diagnostic pages: first the live audio lines (player + audio manager connections), then the report
+    function wrap(t, n) { var out = []; t = String(t); while (t.length > n) { out.push(t.slice(0, n)); t = '  ' + t.slice(n); } out.push(t); return out; }
+    function allLines() {
+      var live = ['## AUDIO LIVE (Test sunet / CarPlay)'];
+      if (audio) audio.lines().forEach(function (x) { live = live.concat(wrap(x, 105)); });
+      return live.concat(lines || ['Diagnostic in lucru...']);
+    }
 
     function runChecks() {
       lines = null;
@@ -97,7 +104,7 @@ mgu.run({
         c.text(pl, 60, 390, 30, st && st.ok ? '#2ecc71' : '#f39c12', { literal: true });
         var al = audio.lines();
         for (var ai = 0; ai < al.length && ai < 3; ai++) c.text(fit(c, al[ai], 800, 22), 60, 432 + ai * 28, 22, '#5dade2', { literal: true });
-        var ev = al.slice(3);
+        var ev = al.slice(4);
         if (ev.length) c.text(fit(c, ev[ev.length - 1], 800, 22), 60, 515, 22, '#f5b041', { literal: true });
         // the picture: only while parked
         c.roundRect(900, 120, 640, 360, 16, '#111111');
@@ -109,9 +116,9 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.6.2', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.7.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
-        var chunk = (lines || ['Diagnostic in lucru...']).slice(from, from + PER_PAGE);
+        var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
           var head = s.charAt(0) === '#';
           var sub = s.indexOf('## ') === 0;

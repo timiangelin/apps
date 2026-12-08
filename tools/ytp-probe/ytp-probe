@@ -10,66 +10,37 @@ TMP=$DIR/status.tmp
 audio() {
   echo "# AUDIO $(date -u +%H:%M:%S) UTC (porneste muzica pe CarPlay ca sa vezi drumul ei)"
   RT=/var/opt/jap-ridetube-d/current
-  echo "## CONNECT: catalog (metode *connect*, interfete Oap*)"
-  node - 2>&1 <<'CNJS' | awk 'NR<=60'
+  echo "## AUDIOMANAGER CommandControl (catalog)"
+  node - 2>&1 <<'CNJS' | awk 'NR<=40'
 "use strict";
 var fs = require("fs");
 var db; try { db = JSON.parse(fs.readFileSync("/etc/oap/someip/someip-interfaces.json", "utf8")); } catch (e) { console.log("  catalog: " + e.message); process.exit(0); }
 var ifs = db.interfaces || {}, ids = db.instanceIDs || {};
 function list(x) { return Array.isArray(x) ? x : Object.keys(x || {}).map(function (k) { return Object.assign({ name: k }, x[k]); }); }
-function short(n) { return n.replace(/^de\.bmw\./, ""); }
-var hits = 0;
-Object.keys(ifs).forEach(function (n) {
-  var ms = list(ifs[n].methods), c = ms.filter(function (m) { return /connect/i.test(m.name || ""); });
-  var oap = /oap/i.test(n);
-  if (!c.length && !oap) return;
-  if (++hits > 25) return;
-  console.log("  IF " + short(n) + " inst:" + Object.keys(ids[n] || {}).slice(0, 6).join(","));
-  c.slice(0, 2).forEach(function (m) { console.log("    " + m.name + " " + JSON.stringify(m.inputs || []).replace(/de\.bmw\.[a-z.]*\./g, "").slice(0, 200)); });
-  if (oap) console.log("    metode: " + ms.map(function (m) { return m.name; }).join(" ").slice(0, 200));
+function io(a) { return (a || []).map(function (x) { return x.name + ":" + String(x.dataRef || "").split(".").pop(); }).join(","); }
+Object.keys(ifs).filter(function (n) { return /commandinterface\.CommandControl$/.test(n); }).forEach(function (n) {
+  var I = ifs[n];
+  console.log("  IF " + n + " sid:" + I.serviceId + " inst:" + JSON.stringify(ids[n] || {}));
+  list(I.methods).forEach(function (m) { if (/connect|ListMain|Source|Sink/i.test(m.name)) console.log("    M " + m.name + "(" + io(m.inputs) + ") -> " + io(m.outputs)); });
+  console.log("    F " + list(I.fields).map(function (f) { return f.name; }).join(" ").slice(0, 400));
+  console.log("    E " + list(I.events).map(function (f) { return f.name; }).join(" ").slice(0, 300));
 });
-console.log("  total: " + hits);
 CNJS
   if [ -d "$RT" ]; then
-    echo "## RIDETUBE: context connect"
-    RT="$RT" node - 2>&1 <<'CTJS' | awk 'NR<=60'
+    echo "## RIDETUBE: unde apeleaza connect / disconnect"
+    RT="$RT" node - 2>&1 <<'CTJS' | awk 'NR<=40'
 "use strict";
 var fs = require("fs"), path = require("path"), rt = process.env.RT;
-var files = fs.readdirSync(rt).filter(function (f) { return /\.js$/.test(f); });
-var names = {};
-files.forEach(function (f) {
+fs.readdirSync(rt).filter(function (f) { return /\.js$/.test(f); }).forEach(function (f) {
   var t; try { t = fs.readFileSync(path.join(rt, f), "utf8"); } catch (e) { return; }
-  (t.match(/de\.bmw\.[A-Za-z0-9_.]+/g) || []).forEach(function (n) { names[n + " (" + f + ")"] = 1; });
-  ["'connect'", "\"connect\"", "'disconnect'", "'createPlaylist'", "'playFile'"].forEach(function (k) {
-    var i = t.indexOf(k);
-    if (i < 0) return;
-    console.log("  [" + f + " " + k + "] " + t.slice(Math.max(0, i - 300), i + 200).replace(/\s+/g, " "));
-  });
+  var re = /callMethod\(\s*['"](connect|disconnect)['"]/g, m, n = 0;
+  while ((m = re.exec(t)) && n < 3) {
+    n++;
+    console.log("  [" + f + " " + m[1] + "] " + t.slice(Math.max(0, m.index - 450), m.index + 300).replace(/\s+/g, " "));
+  }
 });
-Object.keys(names).slice(0, 20).forEach(function (n) { console.log("  if: " + n); });
 CTJS
   fi
-  for c in /proc/asound/card*; do
-    [ -d "$c" ] || continue
-    echo "card: $(cat $c/id 2>/dev/null)"
-    for p in $c/pcm*; do
-      [ -d "$p" ] || continue
-      name=$(grep -m1 '^name:' $p/info 2>/dev/null | cut -d: -f2- | sed 's/^ *//')
-      for s in $p/sub*; do
-        [ -d "$s" ] || continue
-        st=$(grep -m1 '^state:' $s/status 2>/dev/null | awk '{print $2}')
-        [ -z "$st" ] && st=closed
-        if [ "$st" = "closed" ]; then
-          echo "  $(basename $p)/$(basename $s) [$name]: inchis"
-        else
-          hw=$(grep -E '^(format|channels|rate):' $s/hw_params 2>/dev/null | awk '{printf "%s ", $2}')
-          own=$(grep -m1 '^owner_pid' $s/status 2>/dev/null | awk '{print $3}')
-          comm=$(cat /proc/$own/comm 2>/dev/null)
-          echo "  $(basename $p)/$(basename $s) [$name]: $st $hw pid $own $comm"
-        fi
-      done
-    done
-  done
   echo "## PCM (kernel)"
   head -12 /proc/asound/pcm 2>&1 | sed 's/^/  /'
   echo "  card0: $(ls /proc/asound/card0 2>&1 | tr '\n' ' ')"

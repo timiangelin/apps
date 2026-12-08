@@ -1,8 +1,8 @@
 {
   "id": "yt_player",
   "title": "YT Player",
-  "description": "Etapa 4: test de sunet prin playerul media BMW (OapGenericMedia).",
-  "version": "0.6.2",
+  "description": "Etapa 5: test de sunet prin playerul media BMW + conexiunile managerului audio.",
+  "version": "0.7.0",
   "vendor": "timiangelin",
   "loggingId": "OAY1",
   "iconGlyph": "YT",
@@ -24,6 +24,15 @@
       ],
       "_broadcasts": [
         "playbackErrorEvent"
+      ]
+    },
+    "org.genivi.am.commandinterface.CommandControl": {
+      "_optional": "vede conexiunile audio (sursa -> difuzoare)",
+      "_instances": "1",
+      "listOfMainConnections": "rs",
+      "_methods": [
+        "connect",
+        "disconnect"
       ]
     }
   },
