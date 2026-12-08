@@ -1,5 +1,5 @@
 #!/bin/sh
-# ytp-probe 0.4: reads what YT Player needs to know about the head unit and writes it to
+# ytp-probe 0.5: reads what YT Player needs to know about the head unit and writes it to
 # /run/ytp-probe/status.txt (0644) every 30 s. Read-only: it changes nothing.
 # AUDIO first: which sound devices are open, by which process, at what rate and channel count
 # (play music over CarPlay to see the path that sounds right). Never exits.
@@ -36,17 +36,61 @@ audio() {
   echo "## PROCESE AUDIO/MEDIA"
   for c in /proc/[0-9]*/comm; do
     n=$(cat "$c" 2>/dev/null) || continue
-    case "$n" in *[Mm]edia*|*[Pp]layer*|*[Aa]udio*|*[Aa]lsa*|*[Ss]ink*|*[Cc]ar[Pp]lay*|*[Aa]irplay*|*[Aa]vb*|*ridetube*|*node*) echo "  pid $(basename $(dirname $c)) $n";; esac
-  done | head -30
+    case "$n" in *[Mm]edia*|*[Pp]layer*|*[Aa]udio*|*[Aa]lsa*|*[Ss]ink*|*[Cc]ar[Pp]lay*|*[Aa]irplay*|*[Aa]vb*|*ridetube*) echo "  pid $(basename $(dirname $c)) $n";; esac
+  done 2>/dev/null | awk 'NR<=30'
+  echo "## MEDIAPLAYER BMW: definitia din catalogul unitatii"
+  node - 2>&1 <<'MPJS' | awk 'NR<=80'
+"use strict";
+// ytp-probe: the BMW MediaPlayer SOME/IP interface as the unit"s catalog defines it (read-only).
+// Prints methods with their argument names/types, fields and instances; compact, one item a line.
+var fs = require("fs");
+var NAME = "de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer";
+var files = ["/etc/oap/someip/someip-interfaces.json"];
+function find(o, depth) {
+  if (!o || typeof o !== "object" || depth > 6) return null;
+  if (Array.isArray(o)) { for (var i = 0; i < o.length; i++) { var r = find(o[i], depth + 1); if (r) return r; } return null; }
+  if (o[NAME] && typeof o[NAME] === "object") return o[NAME];
+  if ((o.name === NAME || o.interface === NAME || o.interfaceName === NAME)) return o;
+  for (var k in o) { var x = find(o[k], depth + 1); if (x) return x; }
+  return null;
+}
+function short(v, d) {
+  if (v === null || typeof v !== "object") return JSON.stringify(v);
+  if (d > 3) return "{..}";
+  if (Array.isArray(v)) return "[" + v.slice(0, 8).map(function (x) { return short(x, d + 1); }).join(", ") + (v.length > 8 ? ", .." : "") + "]";
+  return "{" + Object.keys(v).slice(0, 12).map(function (k) { return k + ":" + short(v[k], d + 1); }).join(", ") + "}";
+}
+files.forEach(function (f) {
+  var j;
+  try { j = JSON.parse(fs.readFileSync(f, "utf8")); } catch (e) { console.log("  " + f + ": " + e.message); return; }
+  var it = find(j, 0);
+  if (!it) { console.log("  " + NAME + " nu e in " + f); return; }
+  console.log("  sursa: " + f + " | chei: " + Object.keys(it).join(" "));
+  ["methods", "method", "fields", "attributes", "broadcasts", "events", "instances"].forEach(function (k) {
+    var v = it[k]; if (!v) return;
+    var items = Array.isArray(v) ? v : Object.keys(v).map(function (n) { var o = v[n]; return (o && typeof o === "object") ? Object.assign({ name: n }, o) : { name: n, v: o }; });
+    console.log("  [" + k + "] " + items.length);
+    items.slice(0, 60).forEach(function (m) {
+      if (typeof m !== "object") { console.log("   " + m); return; }
+      var nm = m.name || m.id || "?";
+      if (k === "methods" || k === "method") {
+        if (!/playlist|play|source|url|uri|media|item|stream|track|start|stop|pause|resume|seek|select/i.test(nm)) return;
+      }
+      var rest = Object.assign({}, m); delete rest.name;
+      console.log("   " + nm + " " + short(rest, 0).slice(0, 400));
+    });
+  });
+});
+MPJS
   echo "## MEDIAPLAYER BMW: interfete (din fisiere de sistem si din serviciul RideTube ramas instalat)"
   RT=/var/opt/jap-ridetube-d/current
   if [ -d "$RT" ]; then
     echo "  fisiere: $(ls $RT 2>/dev/null | tr '\n' ' ' | cut -c1-200)"
-    cat $RT/*.js 2>/dev/null | grep -o 'de\.bmw\.[A-Za-z0-9_.]*' | sort -u | head -25 | sed 's/^/  if: /'
-    cat $RT/*.js 2>/dev/null | grep -o -E "['\"][a-z][A-Za-z]*(Play|Media|Track|Source|Url|Uri|Stream|Playlist|Player|Audio)[A-Za-z]*['\"]" | tr -d "'\"" | sort -u | head -40 | tr '\n' ' ' | sed 's/^/  metode: /'
+    cat $RT/*.js 2>/dev/null | grep -o 'de\.bmw\.[A-Za-z0-9_.]*' | sort -u 2>/dev/null | awk 'NR<=25' | sed 's/^/  if: /'
+    cat $RT/*.js 2>/dev/null | grep -o -E "['\"][a-z][A-Za-z]*(Play|Media|Track|Source|Url|Uri|Stream|Playlist|Player|Audio)[A-Za-z]*['\"]" | tr -d "'\"" | sort -u 2>/dev/null | awk 'NR<=40' | tr '\n' ' ' | sed 's/^/  metode: /'
     echo
   fi
-  for d in /etc /opt /usr/share; do find $d -maxdepth 5 \( -iname '*mediaplayer*' -o -iname '*vsomeip*' \) 2>/dev/null; done | head -15 | sed 's/^/  fisier: /'
+  for d in /etc /opt /usr/share; do find $d -maxdepth 5 \( -iname '*mediaplayer*' -o -iname '*vsomeip*' \) 2>/dev/null; done | awk 'NR<=15' | sed 's/^/  fisier: /'
   echo "## RIDETUBE MEDIA (fisierele audio pe care le da playerului BMW)"
   for f in /run/jap-ridetube-media/* /run/jap-ridetube-media/*/*; do
     [ -f "$f" ] || continue
