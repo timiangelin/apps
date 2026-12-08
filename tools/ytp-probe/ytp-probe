@@ -1,5 +1,5 @@
 #!/bin/sh
-# ytp-probe 0.3: reads what YT Player needs to know about the head unit and writes it to
+# ytp-probe 0.4: reads what YT Player needs to know about the head unit and writes it to
 # /run/ytp-probe/status.txt (0644) every 30 s. Read-only: it changes nothing.
 # AUDIO first: which sound devices are open, by which process, at what rate and channel count
 # (play music over CarPlay to see the path that sounds right). Never exits.
@@ -38,6 +38,15 @@ audio() {
     n=$(cat "$c" 2>/dev/null) || continue
     case "$n" in *[Mm]edia*|*[Pp]layer*|*[Aa]udio*|*[Aa]lsa*|*[Ss]ink*|*[Cc]ar[Pp]lay*|*[Aa]irplay*|*[Aa]vb*|*ridetube*|*node*) echo "  pid $(basename $(dirname $c)) $n";; esac
   done | head -30
+  echo "## MEDIAPLAYER BMW: interfete (din fisiere de sistem si din serviciul RideTube ramas instalat)"
+  RT=/var/opt/jap-ridetube-d/current
+  if [ -d "$RT" ]; then
+    echo "  fisiere: $(ls $RT 2>/dev/null | tr '\n' ' ' | cut -c1-200)"
+    cat $RT/*.js 2>/dev/null | grep -o 'de\.bmw\.[A-Za-z0-9_.]*' | sort -u | head -25 | sed 's/^/  if: /'
+    cat $RT/*.js 2>/dev/null | grep -o -E "['\"][a-z][A-Za-z]*(Play|Media|Track|Source|Url|Uri|Stream|Playlist|Player|Audio)[A-Za-z]*['\"]" | tr -d "'\"" | sort -u | head -40 | tr '\n' ' ' | sed 's/^/  metode: /'
+    echo
+  fi
+  for d in /etc /opt /usr/share; do find $d -maxdepth 5 \( -iname '*mediaplayer*' -o -iname '*vsomeip*' \) 2>/dev/null; done | head -15 | sed 's/^/  fisier: /'
   echo "## RIDETUBE MEDIA (fisierele audio pe care le da playerului BMW)"
   for f in /run/jap-ridetube-media/* /run/jap-ridetube-media/*/*; do
     [ -f "$f" ] || continue
