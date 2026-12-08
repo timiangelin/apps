@@ -48,9 +48,16 @@ mgu.run({
     // diagnostic pages: first the live audio lines (player + audio manager connections), then the report
     function wrap(t, n) { var out = []; t = String(t); while (t.length > n) { out.push(t.slice(0, n)); t = '  ' + t.slice(n); } out.push(t); return out; }
     function allLines() {
-      var live = ['## AUDIO LIVE (Test sunet / CarPlay)'];
-      if (audio) audio.lines().forEach(function (x) { live = live.concat(wrap(x, 105)); });
+      // first: what pause and the title need (catalog shapes, RideTube's own calls from the ytp-probe report)
+      var live = ['## PENTRU PAUZA SI TITLU'];
       if (audio) audio.catalogNotes().forEach(function (x) { live = live.concat(wrap('catalog: ' + x, 105)); });
+      try {
+        var pr = fs.readFileSync('/run/ytp-probe/status.txt', 'utf8').split('\n');
+        pr.filter(function (x) { return /\[ytd\.js (item|sendButtonEvent|createPlaylist)\]|MediaBrowserTypes|MediaPlayerTypes/.test(x); })
+          .forEach(function (x) { live = live.concat(wrap(x.trim(), 105)); });
+      } catch (e) { live.push('raport ytp-probe: ' + e.message); }
+      live.push('## AUDIO LIVE (Test sunet / CarPlay)');
+      if (audio) audio.lines().forEach(function (x) { live = live.concat(wrap(x, 105)); });
       var yst = ytReq ? playerStatus() : null, yf = yst && yst.fetch;
       if (yf) {
         live.push('## YOUTUBE (' + yf.state + ')');
@@ -195,7 +202,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.11.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.11.1', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {

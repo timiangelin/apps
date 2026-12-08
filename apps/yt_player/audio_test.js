@@ -217,6 +217,7 @@ function create(ctx) {
     }).then(function () { busy = false; });
   }
 
+  try { catalog.buttonEvent('PAUSE'); catalog.playlistItem(0, 'x', 'x', 'x'); } catch (e) { /* notes only */ }
   // show the connections from the start
   getAm().catch(function (e) { connsTxt = 'indisponibil: ' + (e && e.message || e); });
 
