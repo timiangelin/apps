@@ -1,5 +1,5 @@
 #!/bin/sh
-# ytp-probe 0.5: reads what YT Player needs to know about the head unit and writes it to
+# ytp-probe 0.6: reads what YT Player needs to know about the head unit and writes it to
 # /run/ytp-probe/status.txt (0644) every 30 s. Read-only: it changes nothing.
 # AUDIO first: which sound devices are open, by which process, at what rate and channel count
 # (play music over CarPlay to see the path that sounds right). Never exits.
@@ -39,48 +39,30 @@ audio() {
     case "$n" in *[Mm]edia*|*[Pp]layer*|*[Aa]udio*|*[Aa]lsa*|*[Ss]ink*|*[Cc]ar[Pp]lay*|*[Aa]irplay*|*[Aa]vb*|*ridetube*) echo "  pid $(basename $(dirname $c)) $n";; esac
   done 2>/dev/null | awk 'NR<=30'
   echo "## MEDIAPLAYER BMW: definitia din catalogul unitatii"
-  node - 2>&1 <<'MPJS' | awk 'NR<=80'
+  node - 2>&1 <<'MPJS' | awk 'NR<=120'
 "use strict";
-// ytp-probe: the BMW MediaPlayer SOME/IP interface as the unit"s catalog defines it (read-only).
-// Prints methods with their argument names/types, fields and instances; compact, one item a line.
 var fs = require("fs");
-var NAME = "de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer";
-var files = ["/etc/oap/someip/someip-interfaces.json"];
-function find(o, depth) {
-  if (!o || typeof o !== "object" || depth > 6) return null;
-  if (Array.isArray(o)) { for (var i = 0; i < o.length; i++) { var r = find(o[i], depth + 1); if (r) return r; } return null; }
-  if (o[NAME] && typeof o[NAME] === "object") return o[NAME];
-  if ((o.name === NAME || o.interface === NAME || o.interfaceName === NAME)) return o;
-  for (var k in o) { var x = find(o[k], depth + 1); if (x) return x; }
-  return null;
-}
-function short(v, d) {
-  if (v === null || typeof v !== "object") return JSON.stringify(v);
-  if (d > 3) return "{..}";
-  if (Array.isArray(v)) return "[" + v.slice(0, 8).map(function (x) { return short(x, d + 1); }).join(", ") + (v.length > 8 ? ", .." : "") + "]";
-  return "{" + Object.keys(v).slice(0, 12).map(function (k) { return k + ":" + short(v[k], d + 1); }).join(", ") + "}";
-}
-files.forEach(function (f) {
-  var j;
-  try { j = JSON.parse(fs.readFileSync(f, "utf8")); } catch (e) { console.log("  " + f + ": " + e.message); return; }
-  var it = find(j, 0);
-  if (!it) { console.log("  " + NAME + " nu e in " + f); return; }
-  console.log("  sursa: " + f + " | chei: " + Object.keys(it).join(" "));
-  ["methods", "method", "fields", "attributes", "broadcasts", "events", "instances"].forEach(function (k) {
-    var v = it[k]; if (!v) return;
-    var items = Array.isArray(v) ? v : Object.keys(v).map(function (n) { var o = v[n]; return (o && typeof o === "object") ? Object.assign({ name: n }, o) : { name: n, v: o }; });
-    console.log("  [" + k + "] " + items.length);
-    items.slice(0, 60).forEach(function (m) {
-      if (typeof m !== "object") { console.log("   " + m); return; }
-      var nm = m.name || m.id || "?";
-      if (k === "methods" || k === "method") {
-        if (!/playlist|play|source|url|uri|media|item|stream|track|start|stop|pause|resume|seek|select/i.test(nm)) return;
-      }
-      var rest = Object.assign({}, m); delete rest.name;
-      console.log("   " + nm + " " + short(rest, 0).slice(0, 400));
-    });
-  });
-});
+var N = "de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer";
+var db; try { db = JSON.parse(fs.readFileSync("/etc/oap/someip/someip-interfaces.json", "utf8")); } catch (e) { console.log("  catalog: " + e.message); process.exit(0); }
+console.log("  chei catalog: " + Object.keys(db).join(" "));
+var it = (db.interfaces || {})[N];
+if (!it) { console.log("  " + N + " lipsa din interfaces"); process.exit(0); }
+console.log("  chei interfata: " + Object.keys(it).join(" "));
+function list(x) { return Array.isArray(x) ? x : Object.keys(x || {}).map(function (k) { var o = x[k]; return (o && typeof o === "object") ? Object.assign({ name: k }, o) : { name: k, v: o }; }); }
+function j(v, n) { var t = JSON.stringify(v); return t.length > n ? t.slice(0, n) + ".." : t; }
+var ms = list(it.methods);
+console.log("  [metode " + ms.length + "] " + ms.map(function (m) { return m.name; }).join(" "));
+ms.filter(function (m) { return /playlist|play|source|url|uri|item|stream|select|start|stop/i.test(m.name); }).forEach(function (m) { console.log("  M " + m.name + " " + j(m, 700)); });
+var at = list(it.attributes || it.fields);
+console.log("  [atribute " + at.length + "] " + at.map(function (m) { return m.name; }).join(" "));
+var bc = list(it.broadcasts || it.events);
+console.log("  [broadcast " + bc.length + "] " + bc.map(function (m) { return m.name; }).join(" "));
+var ids = (db.instanceIDs || {})[N];
+if (ids) Object.keys(ids).filter(function (k) { return /Oap|Browser|Dynamic/.test(k); }).forEach(function (k) { console.log("  inst " + k + " " + j(ids[k], 120)); });
+var txt = JSON.stringify(it);
+var types = {}; (txt.match(/"type":"[A-Za-z0-9_.]+"/g) || []).forEach(function (t) { types[t.slice(8, -1)] = 1; });
+console.log("  tipuri: " + Object.keys(types).slice(0, 60).join(" "));
+["types", "typeCollections", "structs", "datatypes"].forEach(function (k) { if (db[k]) console.log("  db." + k + ": " + Object.keys(db[k]).length + " intrari"); });
 MPJS
   echo "## MEDIAPLAYER BMW: interfete (din fisiere de sistem si din serviciul RideTube ramas instalat)"
   RT=/var/opt/jap-ridetube-d/current
