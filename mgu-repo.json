@@ -3,12 +3,34 @@
   "apps": {
     "path": "apps/*",
     "manifest": "app.json",
-    "mguHmi": ["ID7"],
+    "mguHmi": [
+      "ID7"
+    ],
     "build": {
       "python": "kit/tools/build.py",
-      "args": ["{id}"],
+      "args": [
+        "{id}"
+      ],
       "sdk": "oap-sdk",
       "output": "dist/{id}@{version}.tgz"
     }
-  }
+  },
+  "tools": [
+    {
+      "id": "ytp-probe",
+      "path": "tools/ytp-probe",
+      "version": "0.1.0",
+      "title": "YT Player probe",
+      "description": "Citeste starea sistemului pentru YT Player (dispozitive, grupuri, uplink) si o scrie in /run/ytp-probe. Nu modifica nimic.",
+      "mguHmi": [
+        "ID7"
+      ],
+      "uninstallable": true,
+      "service": {
+        "exec": "ytp-probe",
+        "user": "root",
+        "runtimeDirectory": "ytp-probe"
+      }
+    }
+  ]
 }

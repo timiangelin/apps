@@ -1,8 +1,8 @@
 {
   "id": "yt_player",
   "title": "YT Player",
-  "description": "Etapa 2b: ecran parcare/mers + diagnostic video/audio al unitatii.",
-  "version": "0.3.0",
+  "description": "Etapa 2c: internet prin mgu-uplink + rezultatele componentei ytp-probe.",
+  "version": "0.4.0",
   "vendor": "timiangelin",
   "loggingId": "OAY1",
   "iconGlyph": "YT",
@@ -28,11 +28,16 @@
         [
           "BTN_NEXT",
           "Pagina urmatoare"
+        ],
+        [
+          "BTN_RERUN",
+          "Reia testele"
         ]
       ]
     }
   ],
   "config": {
     "target": "panel"
-  }
+  },
+  "internet": true
 }

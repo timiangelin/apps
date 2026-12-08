@@ -1,0 +1,47 @@
+#!/bin/sh
+# ytp-probe: reads what YT Player needs to know about the head unit and writes it to
+# /run/ytp-probe/status.txt (0644) every 5 minutes. Read-only: it changes nothing.
+# Never exits (a service of the head unit stays up).
+DIR=/run/ytp-probe
+OUT=$DIR/status.txt
+TMP=$DIR/status.tmp
+
+probe() {
+  {
+    echo "# PROBE (root) $(date -u +%H:%M:%S) UTC"
+    echo "id: $(id 2>&1)"
+    echo "# DISPOZITIVE (proprietar)"
+    ls -ln /dev/dri/ 2>&1 | grep -v '^total'
+    ls -ln /dev/snd/ 2>&1 | grep -v '^total' | head -20
+    echo "# GRUPURI"
+    for g in $(ls -ln /dev/dri/renderD128 /dev/dri/card0 /dev/snd/pcmC0D0p /dev/snd/controlC0 2>/dev/null | awk '{print $4}' | sort -u); do
+      grep ":x:$g:" /etc/group 2>/dev/null || echo "gid $g (fara nume)"
+    done
+    grep -E '^(video|audio|render|tm_oap_app|graphics|gpu)' /etc/group 2>/dev/null
+    echo "# VAR/OPT"
+    ls /var/opt 2>&1 | tr '\n' ' '; echo
+    echo "# ALTE PLAYERE"
+    for d in /var/opt/*ridetube* /var/opt/*ridewatch* /var/opt/*drplay* /var/opt/*screencast*; do
+      [ -e "$d" ] || continue
+      echo "$d:"
+      ls -la "$d/current" 2>&1 | grep -v '^total' | head -12
+    done
+    for u in $(ls /etc/systemd/system /lib/systemd/system /usr/lib/systemd/system 2>/dev/null | grep -iE 'ridetube|ridewatch|drplay|screencast' | sort -u); do
+      echo "--- $u"
+      systemctl cat "$u" 2>&1 | grep -vE '^[[:space:]]*$|^#' | head -25
+      echo "stare: $(systemctl is-active "$u" 2>&1)"
+    done
+    echo "# UPLINK"
+    head -c 600 /run/mgu-uplink/status.json 2>&1; echo
+    echo "# UNELTE ROOT"
+    for t in vainfo node gst-launch-1.0 ffmpeg aplay; do echo "$t: $(command -v $t 2>/dev/null || echo -)"; done
+  } > "$TMP" 2>&1
+  chmod 0644 "$TMP" 2>/dev/null
+  mv -f "$TMP" "$OUT" 2>/dev/null
+}
+
+mkdir -p "$DIR" 2>/dev/null
+while true; do
+  probe
+  sleep 300
+done

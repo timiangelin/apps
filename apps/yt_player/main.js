@@ -36,19 +36,24 @@ mgu.run({
     var page = 0;              // 0 = stare, 1.. = diagnostic
     function pages() { return 1 + (lines ? Math.max(1, Math.ceil(lines.length / PER_PAGE)) : 1); }
 
-    try {
-      mediaCheck.collect(function (L) {
+    function runChecks() {
+      lines = null;
+      try {
+        mediaCheck.collect(function (L) {
         lines = L;
         ctx.log.info('diagnostic: ' + L.length + ' linii');
         try { fs.writeFileSync(path.join(ctx.dataDir, 'diag.txt'), L.join('\n') + '\n'); } catch (e) { ctx.log.warn('diag.txt: ' + e.message); }
         L.forEach(function (x) { ctx.log.info('DIAG ' + x); });
-      });
-    } catch (e) {
-      lines = ['diagnostic esuat: ' + e.message];
-      ctx.log.error('diagnostic: ' + (e && e.stack || e));
+        }, { dataDir: ctx.dataDir });
+      } catch (e) {
+        lines = ['diagnostic esuat: ' + e.message];
+        ctx.log.error('diagnostic: ' + (e && e.stack || e));
+      }
     }
+    runChecks();
 
     ctx.ui.onClick('BTN_NEXT', function () { page = (page + 1) % pages(); });
+    ctx.ui.onClick('BTN_RERUN', function () { page = 1; runChecks(); });
     ctx.ui.onClick('BTN_PREV', function () { page = (page - 1 + pages()) % pages(); });
 
     var last = null;
@@ -77,13 +82,14 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.3', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.4', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = (lines || ['Diagnostic in lucru...']).slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
           var head = s.charAt(0) === '#';
-          var col = head ? '#5dade2' : (s.indexOf('[DA]') === 0 ? '#2ecc71' : '#dddddd');
-          c.text(fit(c, head ? s.slice(2) : s, W - 120, LINE_SIZE), 60, TOP + i * LINE_H + LINE_SIZE, LINE_SIZE, col, { literal: true });
+          var sub = s.indexOf('## ') === 0;
+          var col = sub ? '#f5b041' : head ? '#5dade2' : (s.indexOf('[DA]') === 0 ? '#2ecc71' : '#dddddd');
+          c.text(fit(c, sub ? s.slice(3) : head ? s.slice(2) : s, W - 120, LINE_SIZE), 60, TOP + i * LINE_H + LINE_SIZE, LINE_SIZE, col, { literal: true });
         });
       }
       return ctx.ui.image('MAIN_GFX', c);

@@ -41,8 +41,9 @@ function which(name) {
 
 function interesting(list, re) { return (list || []).filter(function (n) { return re.test(n); }); }
 
-/** cb(lines) - fiecare linie e un string scurt */
-function collect(cb) {
+/** cb(lines) - fiecare linie e un string scurt; opts.dataDir: folderul de date al aplicatiei */
+function collect(cb, opts) {
+  opts = opts || {};
   var L = [];
   function add(s) {
     // liniile lungi se impart, ca sa nu fie taiate pe ecran
@@ -170,6 +171,12 @@ function collect(cb) {
     if (process.env[k]) add(k + '=' + process.env[k]);
   });
 
+
+  add('# COMPONENTA ytp-probe (root)');
+  var pr = read('/run/ytp-probe/status.txt', 8000);
+  if (pr) pr.split('\n').filter(function (x) { return x.trim(); }).forEach(function (x) { add(x.charAt(0) === '#' ? '## ' + x.slice(2) : x); });
+  else add('[nu] nu ruleaza - instaleaz-o din Store (YT Player probe)');
+
   // --- comenzi (asincron, cu timeout)
   var steps = [];
   if (which('gst-inspect-1.0')) steps.push(function (next) {
@@ -210,8 +217,41 @@ function collect(cb) {
   });
   tcp('8.8.8.8', 53, 'TCP 8.8.8.8:53 (internet fara DNS)');
   tcp('172.20.10.1', 53, 'TCP 172.20.10.1:53 (DNS telefon)');
+  // internet prin mgu-uplink: lease-ul aplicatiei (data/uplink.json) da serverele DNS de folosit
+  var lease = null;
+  [opts.dataDir && path.join(opts.dataDir, 'uplink.json'), '/run/mgu-uplink/lease.json'].forEach(function (f) {
+    if (lease || !f) return;
+    var t = read(f, 2000);
+    if (t) { try { lease = JSON.parse(t); lease._file = f; } catch (e) { /* */ } }
+  });
   steps.push(function (next) {
-    add('# INTERNET');
+    add('# UPLINK (internet pentru aplicatie)');
+    if (!lease) { add('[nu] niciun lease (uplink.json lipsa: aplicatia nu are internet sau uplink offline)'); return next(); }
+    add('[DA] lease din ' + lease._file + ': ' + (lease.interface || '?') + ' ' + (lease.ip || '?') + ' dns ' + (lease.dns || []).join(','));
+    var servers = (lease.dns || []).filter(function (x) { return typeof x === 'string'; });
+    if (!servers.length) { add('lease fara servere DNS'); return next(); }
+    var R = null;
+    try { R = new (require('dns').Resolver)(); R.setServers(servers); } catch (e) { add('dns.Resolver: ' + e.message); return next(); }
+    var to = setTimeout(function () { to = null; add('DNS youtube: timeout'); next(); }, 6000);
+    R.resolve4('www.youtube.com', function (err, ips) {
+      if (!to) return;
+      clearTimeout(to);
+      if (err || !ips || !ips.length) { add('DNS youtube: ' + (err ? (err.code || err.message) : 'nimic')); return next(); }
+      add('[DA] DNS youtube: ' + ips.slice(0, 3).join(' '));
+      var done = false;
+      function fin(t) { if (done) return; done = true; add(t); next(); }
+      try {
+        var req = require('https').get({ host: ips[0], servername: 'www.youtube.com', path: '/',
+          headers: { Host: 'www.youtube.com' }, timeout: 8000 }, function (res) {
+          fin('[DA] HTTPS youtube.com: HTTP ' + res.statusCode); res.resume();
+        });
+        req.on('timeout', function () { req.abort(); fin('HTTPS youtube.com: timeout'); });
+        req.on('error', function (e) { fin('HTTPS youtube.com: ' + (e.code || e.message)); });
+      } catch (e) { fin('HTTPS youtube.com: ' + e.message); }
+    });
+  });
+  steps.push(function (next) {
+    add('# INTERNET (resolver de sistem)');
     var done = false;
     function fin(s) { if (done) return; done = true; add(s); next(); }
     try {
