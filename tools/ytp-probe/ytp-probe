@@ -1,5 +1,5 @@
 #!/bin/sh
-# ytp-probe 0.7: reads what YT Player needs to know about the head unit and writes it to
+# ytp-probe 0.8: reads what YT Player needs to know about the head unit and writes it to
 # /run/ytp-probe/status.txt (0644) every 30 s. Read-only: it changes nothing.
 # AUDIO first: which sound devices are open, by which process, at what rate and channel count
 # (play music over CarPlay to see the path that sounds right). Never exits.
@@ -80,6 +80,29 @@ MPJS
     echo
     cat $RT/component.json 2>/dev/null | tr -d '\n' | cut -c1-600 | sed 's/^/  component: /'
     echo
+  fi
+  echo "## CONNECT: interfete din catalog cu metoda connect"
+  node - 2>&1 <<'CNJS' | awk 'NR<=40'
+"use strict";
+var fs = require("fs");
+var db; try { db = JSON.parse(fs.readFileSync("/etc/oap/someip/someip-interfaces.json", "utf8")); } catch (e) { console.log("  catalog: " + e.message); process.exit(0); }
+var ifs = db.interfaces || {}, ids = db.instanceIDs || {};
+function list(x) { return Array.isArray(x) ? x : Object.keys(x || {}).map(function (k) { return Object.assign({ name: k }, x[k]); }); }
+Object.keys(ifs).forEach(function (n) {
+  var ms = list(ifs[n].methods), c = ms.filter(function (m) { return m.name === "connect"; })[0];
+  if (!c) return;
+  var inst = Object.keys(ids[n] || {}).filter(function (k) { return /Oap|Generic|Media/.test(k); });
+  if (!inst.length && !/media|entertain|source|audio/i.test(n)) return;
+  console.log("  IF " + n);
+  console.log("    connect " + JSON.stringify(c.inputs || c.in || []).slice(0, 300));
+  console.log("    metode: " + ms.map(function (m) { return m.name; }).join(" ").slice(0, 300));
+  if (inst.length) console.log("    inst: " + inst.map(function (k) { return k + "=" + JSON.stringify(ids[n][k]); }).join(" ").slice(0, 300));
+});
+CNJS
+  if [ -d "$RT" ]; then
+    echo "## RIDETUBE: context connect (cateva caractere)"
+    cat $RT/ytd.js 2>/dev/null | tr '\n' ' ' | grep -o -E ".{0,220}callMethod\(['\"]connect['\"].{0,120}" | awk 'NR<=2' | sed 's/^/  /'
+    cat $RT/ytd.js 2>/dev/null | tr '\n' ' ' | grep -o -E "de\.bmw\.[A-Za-z0-9_.]+" | sort -u | awk 'NR<=20' | sed 's/^/  if: /'
   fi
   echo "## RIDETUBE MEDIA (fisierele audio pe care le da playerului BMW)"
   for f in /run/jap-ridetube-media/* /run/jap-ridetube-media/*/*; do
