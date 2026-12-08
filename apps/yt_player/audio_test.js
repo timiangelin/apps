@@ -46,6 +46,19 @@ function probeConsts() {
   return out;
 }
 
+function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+// resolves once the proxy's provider answers (a fresh proxy is "unavailable" for a moment), at most ms
+function waitAvailable(ctx, p, ms) {
+  if (p.isAvailable && p.isAvailable()) return Promise.resolve(true);
+  return new Promise(function (res) {
+    var done = false;
+    function fin(a) { if (!done) { done = true; res(a); } }
+    try { ctx.signals.onAvailable(p, function (a) { if (a) fin(true); }); } catch (e) { /* */ }
+    setTimeout(function () { fin(!!(p.isAvailable && p.isAvailable())); }, ms);
+  });
+}
+
 function create(ctx) {
   var px = null, am = null, lines = [], files = ['/dev/shm/ytp-test.mp3', '/dev/shm/ytp-test.flac'], next = 0, busy = false;
   var state = '-', path = '-', err = '-', conns = [], connsTxt = '-', sources = [], sinks = [];
@@ -55,6 +68,8 @@ function create(ctx) {
     if (am) return Promise.resolve(am);
     if (!ctx.signals || !ctx.signals.proxy) return Promise.reject(new Error('signals.proxy lipsa'));
     return ctx.signals.proxy(AM, '1').then(function (p) {
+      return waitAvailable(ctx, p, 8000).then(function () { return p; });
+    }).then(function (p) {
       am = p;
       try {
         ctx.signals.on(p, 'listOfMainConnections', function (v) {
@@ -107,7 +122,10 @@ function create(ctx) {
       try { ctx.signals.on(p, 'playerState', function (v) { state = short(v); }, ctx.log); } catch (e) { add('playerState: ' + e.message); }
       try { ctx.signals.on(p, 'currentItemPath', function (v) { path = short(v); }, ctx.log); } catch (e) { /* */ }
       try { ctx.signals.on(p, 'playbackErrorEvent', function (v) { err = short(v); add('playbackError ' + err); }, ctx.log); } catch (e) { /* */ }
+      try { ctx.signals.onAvailable(p, function (a) { add('player ' + (a ? 'disponibil' : 'INDISPONIBIL')); }); } catch (e) { /* */ }
       return p;
+    }).then(function (p) {
+      return waitAvailable(ctx, p, 8000).then(function (a) { if (!a) add('player tot indisponibil dupa 8 s'); return p; });
     });
   }
 
@@ -135,7 +153,6 @@ function create(ctx) {
     return mp3.concat(flac);
   }
 
-  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
   // one file: playFile, then 3 s to see PLAY or ITEM_UNPLAYABLE
   function tryOne(p, f) {
