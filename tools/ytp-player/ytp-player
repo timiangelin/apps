@@ -243,9 +243,22 @@ function startFetch(req, uid, gid) {
     '-o', DL + '/yt.%(ext)s', '--print', 'after_move:YTP %(filepath)s|%(title)s|%(acodec)s|%(abr)s|%(asr)s|%(ext)s', '--no-simulate'];
   if (tools.node) args.push('--js-runtimes', 'node:' + tools.node);
   args.push(req.q);
+  // CA certificates for Python's TLS (mgu-python has none of its own): Mozilla's list from node 22, else the unit's
+  var ca = '/run/ytp-player/ca.pem';
+  try {
+    if (!fs.existsSync(ca) || fs.statSync(ca).size < 50000) {
+      var pem = '';
+      if (tools.node) pem = sh(tools.node + " -e \"process.stdout.write(require('tls').rootCertificates.join('\\n'))\"");
+      if (pem.length < 50000) ['/etc/ssl/certs/ca-certificates.crt', '/etc/ssl/cert.pem', '/etc/pki/tls/certs/ca-bundle.crt', '/usr/lib/ssl/cert.pem'].some(function (p) {
+        try { var d = fs.readFileSync(p, 'utf8'); if (d.length > 50000) { pem = d; return true; } } catch (e) { /* */ } return false;
+      });
+      if (pem.length > 50000) fs.writeFileSync(ca, pem + '\n', { mode: 420 });
+    }
+    f.ca = fs.existsSync(ca) ? fs.statSync(ca).size + ' B' : 'lipsa';
+  } catch (e) { f.ca = 'eroare ' + e.message; }
   f.state = 'descarc';
   f.cmd = args.slice(1).join(' ').slice(0, 500);
-  var env = { HOME: DL, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', PYTHONIOENCODING: 'utf-8' };
+  var env = { HOME: DL, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', PYTHONIOENCODING: 'utf-8', SSL_CERT_FILE: ca, REQUESTS_CA_BUNDLE: ca };
   try { child = cp.spawn(tools.python, args, { uid: uid, gid: gid, cwd: DL, env: env }); } catch (e) { f.state = 'eroare'; f.error = 'spawn: ' + e.message; return; }
   function line(b) {
     String(b).split('\n').filter(Boolean).forEach(function (l) {
@@ -289,6 +302,6 @@ function pollRequest() {
 setInterval(pollRequest, 1000);
 
 setInterval(function () {
-  status({ version: '0.6.2', tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.6.3', tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });
