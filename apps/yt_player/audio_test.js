@@ -299,6 +299,7 @@ function create(ctx) {
     onItem: function (fn) { onItem = fn; },
     onKey: function (fn) { onKey = fn; getProxy().catch(function () {}); },
     isMuted: isMuted,
+    position: function () { return muted ? muted.at : playedMs; },
     state: function () { return state; },
     catalogNotes: catalog.notes,
     lines: function () {

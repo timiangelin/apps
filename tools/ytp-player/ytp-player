@@ -1,7 +1,7 @@
 #!/usr/bin/node
 'use strict';
 /**
- * ytp-player 0.7 (YT Player): a test picture for the video path, and test sounds for the audio path
+ * ytp-player 0.9 (YT Player): a test picture for the video path, and test sounds for the audio path
  * (test.mp3 / test.flac next to this file, copied to /dev/shm/ytp-test.* 0644 for the BMW media player).
  * The picture: Writes moving colour bars,
  * 640x360 I420 at 25 fps, into /dev/shm/mgu-video-ytplayer (mgu-render PROTOCOL.md, "Video":
@@ -330,7 +330,101 @@ function pollRequest() {
 }
 setInterval(pollRequest, 1000);
 
+// ---------------------------------------------------------------------------------------------------------------
+// Video (only while the app shows it, i.e. parked): RideTube's own tools on the unit do the work.
+//  ytfetch.py fetch <id> <dir>  -> <dir>/meta.json, video.h264, index.bin (+ audio), JSON events on stdout
+//  ytdec --dir <dir> --rect WxH  -> decodes (VA-API) into /dev/shm/mgu-video-ridetube, paced by "clock <ms>"
+//                                  on stdin (also pause / resume / video 0|1 / seek <ms> / quit)
+// The app writes <data>/yt-video.json {id, pos, at, playing, show}; the audio stays on our own m4a.
+var RT = '/var/opt/jap-ridetube-d/current';
+var VBASE = MEDIA + '/v';
+var video = { state: 'oprit' }, vId = null, vFetch = null, vDec = null, vReq = null, vTimer = null, vLastClock = 0;
+function vlog(s) { video.log = (video.log || []).concat(String(s).slice(0, 240)).slice(-12); }
+function vStop() {
+  if (vDec) { try { vDec.stdin.write('quit\n'); } catch (e) { /* */ } var d = vDec; setTimeout(function () { try { d.kill('SIGKILL'); } catch (e) { /* */ } }, 1000); vDec = null; }
+  if (vFetch) { try { vFetch.kill('SIGKILL'); } catch (e) { /* */ } vFetch = null; }
+  vId = null;
+}
+function vSend(l) { if (vDec) { try { vDec.stdin.write(l + '\n'); } catch (e) { /* */ } } }
+function vStartDec(dir) {
+  if (vDec || !fs.existsSync(RT + '/ytdec')) return;
+  var args = ['--dir', dir, '--rect', '640x360', '--log', MEDIA + '/ytdec.log'];
+  try { vDec = cp.spawn(RT + '/ytdec', args, { stdio: ['pipe', 'pipe', 'ignore'] }); } catch (e) { video.state = 'eroare'; vlog('ytdec: ' + e.message); return; }
+  video.state = 'decodez'; vlog('ytdec ' + args.join(' '));
+  var me = vDec, buf = '';
+  me.stdin.on('error', function () { /* gone */ });
+  me.stdout.on('data', function (b) {
+    buf += b; var i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      var l = buf.slice(0, i); buf = buf.slice(i + 1);
+      var m = null; try { m = JSON.parse(l); } catch (e) { /* */ }
+      if (m && m.ev === 'stats') { video.stats = l.slice(0, 200); video.state = 'play'; }
+      else if (m && m.ev === 'eof') video.eof = true;
+      else if (l) vlog('ytdec: ' + l);
+    }
+  });
+  me.on('exit', function (code, sig) { if (vDec === me) { vDec = null; video.state = code === 4 ? 'codec nesuportat' : 'ytdec iesit ' + (sig || code); vlog(video.state); } });
+  vLastClock = 0;
+}
+function vStart(id, uid, gid) {
+  vStop();
+  vId = id; video = { state: 'descarc', id: id, log: [] };
+  var dir = VBASE + '/' + id, cache = VBASE + '/cache';
+  try {
+    [VBASE, cache].forEach(function (d) { try { fs.mkdirSync(d, 493); } catch (e) { /* */ } fs.chownSync(d, uid, gid); });
+    fs.readdirSync(VBASE).forEach(function (x) { if (x !== 'cache' && x !== id) cp.execFileSync('rm', ['-rf', VBASE + '/' + x]); });
+    try { fs.mkdirSync(dir, 493); } catch (e) { /* */ } fs.chownSync(dir, uid, gid);
+  } catch (e) { video.state = 'eroare'; vlog('pregatire: ' + e.message); return; }
+  var py = fs.existsSync('/var/opt/mgu-python/current/bin/python3') ? '/var/opt/mgu-python/current/bin/python3' : (tools && tools.python);
+  if (!py || !fs.existsSync(RT + '/ytfetch.py')) { video.state = 'eroare'; vlog('lipseste ytfetch.py / python'); return; }
+  var args = ['-I', RT + '/ytfetch.py', 'fetch', id, dir, '--cache-dir', cache, '--height', '480', '--avc1'];
+  var env = { HOME: cache, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', SSL_CERT_FILE: '/run/ytp-player/ca.pem' };
+  try { vFetch = cp.spawn(py, args, { uid: uid, gid: gid, cwd: '/', env: env, stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { video.state = 'eroare'; vlog('ytfetch: ' + e.message); return; }
+  vlog('ytfetch ' + args.slice(2).join(' '));
+  var me = vFetch, buf = '', first = 0;
+  me.stdout.on('data', function (b) {
+    buf += b; var i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      var l = buf.slice(0, i); buf = buf.slice(i + 1);
+      var m = null; try { m = JSON.parse(l); } catch (e) { /* */ }
+      if (!m) { if (l) vlog(l); continue; }
+      if (m.ev === 'video' || m.ev === 'done') {
+        video.fetched = l.slice(0, 120);
+        if (!first) { first = Date.now(); setTimeout(function () { if (vFetch === me || video.id === id) vStartDec(dir); }, 3000); }
+        if (m.ev === 'done') vStartDec(dir);
+      } else if (m.ev === 'error') { video.state = 'eroare'; vlog('ytfetch: ' + l); }
+      else if (m.ev === 'meta') video.meta = l.slice(0, 160);
+    }
+  });
+  me.stderr.on('data', function (b) { String(b).split('\n').filter(Boolean).slice(-2).forEach(vlog); });
+  me.on('exit', function (code) { if (vFetch === me) { vFetch = null; if (code) { video.state = video.state === 'play' ? 'play' : 'eroare'; vlog('ytfetch iesit ' + code); } } });
+}
+// the app's request: start / follow / stop, every 250 ms the playback clock
+function pollVideo() {
+  var base = '/var/opt/public/oap', dirs;
+  try { dirs = fs.readdirSync(base); } catch (e) { return; }
+  var req = null, st = null;
+  dirs.forEach(function (d) {
+    var f = base + '/' + d + '/data/yt-video.json';
+    try { var r = JSON.parse(fs.readFileSync(f, 'utf8')); if (r && r.at && (!req || r.at > req.at)) { req = r; st = fs.statSync(f); } } catch (e) { /* */ }
+  });
+  if (!req || Date.now() - req.at > 5000 || !req.id || !/^[A-Za-z0-9_-]{11}$/.test(req.id)) { if (vId) { vStop(); video = { state: 'oprit' }; } return; }
+  if (req.id !== vId) vStart(req.id, st.uid, st.gid);
+  vReq = req;
+}
+setInterval(pollVideo, 1000);
 setInterval(function () {
-  status({ version: '0.8.0', tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  if (!vDec || !vReq) return;
+  var pos = Math.max(0, Math.floor(vReq.pos + (vReq.playing ? Date.now() - vReq.at : 0)));
+  vSend('clock ' + pos);
+  var want = vReq.show ? 1 : 0;
+  if (want !== video.shown) { vSend('video ' + want); video.shown = want; }
+  var pl = !!vReq.playing;
+  if (pl !== video.playing) { vSend(pl ? 'resume' : 'pause'); video.playing = pl; }
+  video.pos = pos;
+}, 250);
+
+setInterval(function () {
+  status({ version: '0.9.0', video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });

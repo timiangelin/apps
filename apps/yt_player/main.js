@@ -18,6 +18,9 @@ var wheel = require('./wheel');
 // the test picture of the ytp-player tool (mgu-render draws it; the software path draws a black box)
 var VIDEO_ID = 1, VIDEO_PATH = '/dev/shm/mgu-video-ytplayer';
 rec.setVideo(VIDEO_ID, VIDEO_PATH);
+// the YouTube picture: RideTube's ytdec writes it here (ytp-player 0.9+ runs it)
+var YT_VIDEO_ID = 2;
+rec.setVideo(YT_VIDEO_ID, '/dev/shm/mgu-video-ridetube');
 function playerStatus() {
   try { return JSON.parse(fs.readFileSync('/run/ytp-player/status.json', 'utf8')); } catch (e) { return null; }
 }
@@ -59,6 +62,12 @@ mgu.run({
         live.push('## VIDEO (decodor)');
         pv.forEach(function (x) { if (/^## VIDEO/.test(x)) inVid = true; else if (/^## /.test(x)) inVid = false; else if (inVid) live = live.concat(wrap(x.trim(), 105)); });
       } catch (e) { /* */ }
+      var vst = playerStatus(), vv = vst && vst.video;
+      if (vv) {
+        live.push('## VIDEO (redare)');
+        ['state', 'id', 'pos', 'shown', 'meta', 'fetched', 'stats'].forEach(function (k) { if (vv[k] != null) live = live.concat(wrap(k + ': ' + vv[k], 105)); });
+        (vv.log || []).forEach(function (x) { live = live.concat(wrap(x, 105)); });
+      }
       live.push('## VOLAN (interfete din masina)');
       // steering wheel: catalog interfaces with keys / buttons (from the ytp-probe report, section VOLAN)
       try {
@@ -228,7 +237,16 @@ mgu.run({
       c.clear('#000000');
       if (page >= pages()) page = 0;
       // the YouTube fetch is watched on every page
-      if (!ytLast || Date.now() - ytLast > 1000) { ytLast = Date.now(); if (ytReq) ytWatch(playerStatus()); autoNext(); }
+      if (!ytLast || Date.now() - ytLast > 1000) {
+        ytLast = Date.now(); if (ytReq) ytWatch(playerStatus()); autoNext();
+        // video: the song playing, its position and whether the picture may show (parked)
+        var vid = now && ytPlayed && now.id;
+        try {
+          fs.writeFileSync(path.join(ctx.dataDir, 'yt-video.json'), JSON.stringify(vid ? {
+            id: now.id, pos: audio.position(), at: Date.now(), playing: /STATE_PLAY/.test(audio.state()) && !audio.isMuted(), show: ok && page === 0 && view === 'player'
+          } : { at: Date.now() }));
+        } catch (e) { /* */ }
+      }
 
       if (page === 0 && view === 'keys') {
         ui.drawKeys(c, ytLine);
@@ -254,15 +272,18 @@ mgu.run({
         if (ytLine) c.text(fit(c, ytLine, 800, 22), 60, 490, 22, '#f5b041', { literal: true });
         // the picture: only while parked
         c.roundRect(900, 120, 640, 360, 16, '#111111');
-        if (ok && st && st.ok) {
+        var vs = st && st.video;
+        if (ok && vs && vs.state === 'play') {
+          c.video(YT_VIDEO_ID, 900, 120, 640, 360, 16);
+        } else if (ok && !now && st && st.ok) {
           c.video(VIDEO_ID, 900, 120, 640, 360, 16);
         } else {
-          c.text(ok ? 'Fara semnal video' : 'Imagine oprita in mers', 1220, 310, 36, '#777777', { literal: true, align: 'center' });
+          c.text(!ok ? 'Imagine oprita in mers' : (vs && vs.state !== 'oprit' ? 'Video: ' + vs.state + '...' : 'Fara video'), 1220, 310, 32, '#777777', { literal: true, align: 'center' });
         }
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.15.1', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.16.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
