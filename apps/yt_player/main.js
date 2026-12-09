@@ -52,8 +52,12 @@ mgu.run({
       // the live log first (newest at the top), the catalog / RideTube details after it
       var live = ['## AUDIO LIVE (cele mai noi sus)'];
       if (audio) { var al2 = audio.lines(); live = live.concat(al2.slice(0, 4)); al2.slice(4).reverse().forEach(function (x) { live = live.concat(wrap(x, 105)); }); }
-      live.push('## VOLAN (cum face RideTube)');
-      // how RideTube gets the steering wheel keys (from the ytp-probe report)
+      live.push('## VOLAN (interfete din masina)');
+      // steering wheel: catalog interfaces with keys / buttons (from the ytp-probe report, section VOLAN)
+      try {
+        var pr2 = fs.readFileSync('/run/ytp-probe/status.txt', 'utf8').split('\n'), inV = false;
+        pr2.forEach(function (x) { if (/^## VOLAN/.test(x)) inV = true; else if (/^## /.test(x)) inV = false; else if (inV) live = live.concat(wrap(x.trim(), 105)); });
+      } catch (e) { /* */ }
       try {
         fs.readFileSync('/run/ytp-probe/status.txt', 'utf8').split('\n').filter(function (x) { return /\[ytd\.js (buttonEventForward|mmpRequestFocus|uopRestriction)\]/.test(x); })
           .forEach(function (x) { live = live.concat(wrap(x.trim(), 105)); });
@@ -239,7 +243,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.13.2', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.13.3', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {

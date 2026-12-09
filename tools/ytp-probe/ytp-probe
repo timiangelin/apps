@@ -39,6 +39,28 @@ fs.readdirSync(rt).filter(function (f) { return /\.js$/.test(f); }).forEach(func
 });
 PFJS
   fi
+  echo "## VOLAN: interfete cu butoane / taste (catalog)"
+  node - 2>&1 <<'KYJS' | awk 'NR<=70'
+"use strict";
+var fs = require("fs");
+var db; try { db = JSON.parse(fs.readFileSync("/etc/oap/someip/someip-interfaces.json", "utf8")); } catch (e) { console.log("  catalog: " + e.message); process.exit(0); }
+var ifs = db.interfaces || {}, ids = db.instanceIDs || {};
+function list(x) { return Array.isArray(x) ? x : Object.keys(x || {}).map(function (k) { return Object.assign({ name: k }, x[k]); }); }
+var RE = /key|button|mfl|steer|swc|skip|wheel|hardkey|taste|jog/i, n = 0;
+Object.keys(ifs).forEach(function (name) {
+  var I = ifs[name];
+  var ev = list(I.events).concat(list(I.broadcasts)).filter(function (e) { return RE.test(e.name || ""); });
+  var fl = list(I.fields).concat(list(I.attributes)).filter(function (e) { return RE.test(e.name || ""); });
+  var me = list(I.methods).filter(function (e) { return RE.test(e.name || ""); });
+  if (!ev.length && !fl.length && !RE.test(name)) return;
+  if (++n > 30) return;
+  console.log("  IF " + name.replace(/^de\.bmw\./, "") + " inst:" + Object.keys(ids[name] || {}).slice(0, 5).join(","));
+  if (ev.length) console.log("    E " + ev.map(function (e) { return e.name; }).join(" ").slice(0, 300));
+  if (fl.length) console.log("    F " + fl.map(function (e) { return e.name; }).join(" ").slice(0, 300));
+  if (me.length) console.log("    M " + me.map(function (e) { return e.name; }).join(" ").slice(0, 200));
+});
+console.log("  total: " + n);
+KYJS
   echo "## AUDIOMANAGER CommandControl (catalog)"
   node - 2>&1 <<'CNJS' | awk 'NR<=40'
 "use strict";
