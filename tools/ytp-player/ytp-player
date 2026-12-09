@@ -393,9 +393,13 @@ function vStart(id, uid, gid) {
   // so a long clip needs no free flash and the picture starts after the first seconds
   try { if (isMount(MEDIA)) cp.execFileSync('mount', ['-o', 'remount,size=1048576k', MEDIA], { timeout: 5000 }); } catch (e) { vlog('remount: ' + e.message); }
   var pos0 = vReq ? Math.max(0, Math.floor(vReq.pos + (vReq.playing ? Date.now() - vReq.at : 0))) : 0;
-  var args = ['-I', RT + '/ytfetch.py', 'fetch', id, dir, '--cache-dir', cache, '--height', '480', '--avc1',
-    '--stream', '90000,20000', '--video-dir', dir, '--budget', String(200 * 1024 * 1024)];
-  if (pos0 > 2000) args.push('--start-ms', String(pos0));
+  var args = ['-I', RT + '/ytfetch.py', 'fetch', id, dir, '--cache-dir', cache, '--height', '480', '--avc1'];
+  // --stream since RideTube service 0.5.1; an older ytfetch.py fetches the whole clip
+  var canStream = false; try { canStream = fs.readFileSync(RT + '/ytfetch.py', 'utf8').indexOf("'--stream'") >= 0; } catch (e) { /* */ }
+  if (canStream) {
+    args.push('--stream', '90000,20000', '--video-dir', dir, '--budget', String(200 * 1024 * 1024));
+    if (pos0 > 2000) args.push('--start-ms', String(pos0));
+  } else vlog('ytfetch fara --stream (RideTube vechi): descarc tot clipul');
   vStreamNotes();
   var env = { HOME: cache, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', SSL_CERT_FILE: '/run/ytp-player/ca.pem' };
   try { vFetch = cp.spawn(py, args, { uid: uid, gid: gid, cwd: '/', env: env, stdio: ['pipe', 'pipe', 'pipe'] }); } catch (e) { video.state = 'eroare'; vlog('ytfetch: ' + e.message); return; }
@@ -448,6 +452,6 @@ setInterval(function () {
 }, 250);
 
 setInterval(function () {
-  status({ version: '0.10.1', video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.10.2', video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });
