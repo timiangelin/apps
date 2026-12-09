@@ -149,7 +149,7 @@ mgu.run({
     });
 
     // YouTube: ytp-player runs yt-dlp (search, or fetch the audio into the media engine's tmpfs); we play it
-    var ytReq = 0, ytOp = '', ytPlayed = 0, ytLine = '', ytLast = 0, ytSkipped = 0, skipRun = 0;
+    var ytReq = 0, ytOp = '', ytPlayed = 0, playingId = '', botRetry = 0, ytLine = '', ytLast = 0, ytSkipped = 0, skipRun = 0;
     var results = [], queue = [], qi = -1, now = null, endedAt = 0, wasPlaying = false, playStart = 0, playedMs = 0, lastTick = 0, viewAt = 0;
     function request(op, q) {
       ytReq = Date.now(); ytOp = op;
@@ -158,6 +158,7 @@ mgu.run({
     }
     // fromResults: a tap in the list makes that list the queue; otherwise next/auto-next stay in the queue
     function playIndex(i, fromResults) {
+      botRetry = 0;
       if (fromResults) queue = results.slice();
       if (!queue.length) { ytLine = 'Cauta intai ceva (butonul Cauta)'; return; }
       qi = (i + queue.length) % queue.length;
@@ -185,7 +186,13 @@ mgu.run({
         ytLine = 'eroare: ' + (f.error || '') + ' ' + ((f.log || []).slice(-1)[0] || '');
         // a video YouTube will not give (unavailable, private, age-gated): skip to the next one, at most 5 in a row
         var why = ((f.log || []).join(' ') + ' ' + (f.error || ''));
-        if (f.op !== 'search' && ytSkipped !== ytReq && skipRun < 5 && queue.length > 1 && /not available|unavailable|private|sign in|confirm your age|removed|copyright/i.test(why)) {
+        // YouTube's "Sign in to confirm you're not a bot" is not the clip's fault: the same clip again, twice at most
+        var bot = /not a bot|confirm you.re not|format is not available/i.test(why);
+        if (bot && f.op !== 'search' && ytSkipped !== ytReq) {
+          ytSkipped = ytReq;
+          if (botRetry < 2 && now) { botRetry++; audio.log('YouTube cere verificare (bot), reincerc ' + botRetry + '/2'); var rid = now.id; setTimeout(function () { if (now && now.id === rid) request('play', rid); }, 4000); }
+          else ytLine = 'YouTube cere verificare (bot): incearca din nou peste un minut';
+        } else if (!bot && f.op !== 'search' && ytSkipped !== ytReq && skipRun < 5 && queue.length > 1 && /not available|unavailable|private|sign in|confirm your age|removed|copyright/i.test(why)) {
           ytSkipped = ytReq; skipRun++;
           audio.log('clip indisponibil, sar la urmatorul');
           playIndex(qi + 1);
@@ -195,13 +202,13 @@ mgu.run({
       else if (f.state === 'gata') {
         ytLine = (f.acodec || '?') + ' ' + (f.abr ? Math.round(f.abr) + ' kbps' : '') + ' ' + (f.asr ? f.asr + ' Hz' : '');
         if (ytPlayed !== ytReq) {
-          ytPlayed = ytReq; skipRun = 0;
+          ytPlayed = ytReq; skipRun = 0; botRetry = 0;
           var meta = { id: f.id || (now && now.id), title: f.title || (now && now.title), artist: f.channel || (now && now.channel) };
           var shown = { title: ytUi.clean(meta.title), channel: ytUi.clean(meta.artist) };
           if (!now) now = { id: meta.id, title: shown.title, channel: shown.channel };
           wasPlaying = false; playedMs = 0; playStart = Date.now();
           meta.next = queue.slice(qi + 1, qi + 6).map(function (x) { return { id: x.id, title: x.title, artist: x.channel }; });
-          audio.playPath(f.file, meta);
+          audio.playPath(f.file, meta); playingId = meta.id;
         }
       }
     }
@@ -241,7 +248,7 @@ mgu.run({
       if (!ytLast || Date.now() - ytLast > 1000) {
         ytLast = Date.now(); if (ytReq) ytWatch(playerStatus()); autoNext();
         // video: the song playing, its position and whether the picture may show (parked)
-        var vid = now && ytPlayed && now.id;
+        var vid = now && playingId && now.id === playingId;   // the video only for the song that already plays (never while the next one downloads)
         try {
           fs.writeFileSync(path.join(ctx.dataDir, 'yt-video.json'), JSON.stringify(vid ? {
             id: now.id, pos: audio.position(), at: Date.now(), playing: /STATE_PLAY/.test(audio.state()) && !audio.isMuted(), show: ok && page === 0 && view === 'player'
