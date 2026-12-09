@@ -49,15 +49,12 @@ mgu.run({
     function wrap(t, n) { var out = []; t = String(t); while (t.length > n) { out.push(t.slice(0, n)); t = '  ' + t.slice(n); } out.push(t); return out; }
     function allLines() {
       // first: what pause and the title need (catalog shapes, RideTube's own calls from the ytp-probe report)
-      var live = ['## PENTRU PAUZA SI TITLU'];
+      // the live log first (newest at the top), the catalog / RideTube details after it
+      var live = ['## AUDIO LIVE (cele mai noi sus)'];
+      if (audio) { var al2 = audio.lines(); live = live.concat(al2.slice(0, 4)); al2.slice(4).reverse().forEach(function (x) { live = live.concat(wrap(x, 105)); }); }
+      live.push('## PENTRU PAUZA SI TITLU');
       if (audio) audio.catalogNotes().forEach(function (x) { live = live.concat(wrap('catalog: ' + x, 105)); });
-      try {
-        var pr = fs.readFileSync('/run/ytp-probe/status.txt', 'utf8').split('\n');
-        pr.filter(function (x) { return /\[ytd\.js (item|sendButtonEvent|createPlaylist)\]|MediaBrowserTypes|MediaPlayerTypes/.test(x); })
-          .forEach(function (x) { live = live.concat(wrap(x.trim(), 105)); });
-      } catch (e) { live.push('raport ytp-probe: ' + e.message); }
-      live.push('## AUDIO LIVE (Test sunet / CarPlay)');
-      if (audio) audio.lines().forEach(function (x) { live = live.concat(wrap(x, 105)); });
+
       var yst = ytReq ? playerStatus() : null, yf = yst && yst.fetch;
       if (yf) {
         live.push('## YOUTUBE (' + yf.state + ')');
@@ -101,6 +98,13 @@ mgu.run({
     ctx.ui.onClick('BTN_SKIP', function () { playIndex(qi + 1); });
     // steering wheel: next / previous / play-pause, whatever names this firmware forwards
     var lastKey = 0;
+    // with the next songs in the player's playlist, the wheel's next/prev make the player switch item itself:
+    // its path then names a song id we have not fetched yet -> fetch and play that one
+    audio.onItem(function (v) {
+      var txt = JSON.stringify(v || ''), id = null;
+      queue.forEach(function (x, i) { if (txt.indexOf(x.id) >= 0 && i !== qi && !/\.m4a|\.webm/.test(txt)) id = i; });
+      if (id !== null) playIndex(id);
+    });
     audio.onKey(function (v) {
       var k = JSON.stringify(v || '').toUpperCase(), t = Date.now();
       if (/RELEASE/.test(k) && /PRESS/.test(k) === false && t - lastKey < 600) return;   // one action per press
@@ -158,6 +162,7 @@ mgu.run({
           var shown = { title: ytUi.clean(meta.title), channel: ytUi.clean(meta.artist) };
           if (!now) now = { id: meta.id, title: shown.title, channel: shown.channel };
           wasPlaying = false; playedMs = 0; playStart = Date.now();
+          meta.next = queue.slice(qi + 1, qi + 6).map(function (x) { return { id: x.id, title: x.title, artist: x.channel }; });
           audio.playPath(f.file, meta);
         }
       }
@@ -229,7 +234,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.13.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.13.1', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
