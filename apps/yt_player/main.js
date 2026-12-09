@@ -13,6 +13,7 @@ var mediaCheck = require('./media_check');
 var rec = require('./kit/record');
 var audioTest = require('./audio_test');
 var ytUi = require('./yt_ui');
+var wheel = require('./wheel');
 
 // the test picture of the ytp-player tool (mgu-render draws it; the software path draws a black box)
 var VIDEO_ID = 1, VIDEO_PATH = '/dev/shm/mgu-video-ytplayer';
@@ -105,6 +106,9 @@ mgu.run({
       audio.button(playing ? 'PAUSE' : 'PLAY').then(function (r) { if (r === 'refetch' && qi >= 0) playIndex(qi); });
     });
     ctx.ui.onClick('BTN_SKIP', function () { playIndex(qi + 1); });
+    // hard keys (console |<< >>|, steering wheel) from the car's control-elements services
+    var keys = wheel.create(ctx, audio.log);
+    keys.onKey(function (d, f) { audio.log('-> ' + d + ' (' + f + ')'); if (queue.length) playIndex(qi + (d === 'NEXT' ? 1 : -1)); });
     // steering wheel: next / previous / play-pause, whatever names this firmware forwards
     var lastKey = 0;
     // with the next songs in the player's playlist, the wheel's next/prev make the player switch item itself:
@@ -243,7 +247,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.13.3', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.14.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {

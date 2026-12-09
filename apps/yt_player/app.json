@@ -2,7 +2,7 @@
   "id": "yt_player",
   "title": "YT Player",
   "description": "YouTube in masina: cautare cu tastatura pe ecran, redare prin playerul media BMW, urmatoarea piesa automat.",
-  "version": "0.13.3",
+  "version": "0.14.0",
   "vendor": "timiangelin",
   "loggingId": "OAY1",
   "iconGlyph": "YT",
@@ -43,6 +43,24 @@
         "getListMainSources",
         "getListMainSinks"
       ]
+    },
+    "de.bmw.infotainment.controlelements.CenterStack": {
+      "_optional": "tastele |<< >>| de pe consola",
+      "_instances": "1",
+      "statusPushButtonSkip": "rs",
+      "statusPushButtonMode": "rs",
+      "statusPushButtonAudio": "rs"
+    },
+    "de.bmw.infotainment.controlelements.SteeringWheelPushButton": {
+      "_optional": "tastele de pe volan",
+      "_instances": "1",
+      "operationSteerWheelFAV": "rs",
+      "operationSteerWheelFC": "rs",
+      "statusAudioVolumeButton": "rs",
+      "statusSpecialFunctionButton": "rs",
+      "statusSpecialFunctionButton2": "rs",
+      "statusPTTButton1": "rs",
+      "statusTelephoneButton": "rs"
     }
   },
   "screens": [

@@ -292,6 +292,7 @@ function create(ctx) {
   function isMuted() { return !!muted; }
 
   return {
+    log: function (t) { add(t); },
     play: play,
     playPath: playPath,
     button: button,
