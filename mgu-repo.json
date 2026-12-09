@@ -35,7 +35,7 @@
     {
       "id": "ytp-player",
       "path": "tools/ytp-player",
-      "version": "0.12.0",
+      "version": "0.12.1",
       "title": "YT Player video",
       "description": "Player pentru YT Player: imagine de test, sunet de test WAV si sunet de pe YouTube (yt-dlp) pe un tmpfs vazut de playerul BMW.",
       "mguHmi": [

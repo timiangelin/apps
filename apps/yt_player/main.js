@@ -56,7 +56,14 @@ mgu.run({
     function allLines() {
       // first: what pause and the title need (catalog shapes, RideTube's own calls from the ytp-probe report)
       // the live log first (newest at the top), the catalog / RideTube details after it
-      var live = ['## AUDIO LIVE (cele mai noi sus)'];
+      var live = [];
+      // the last YouTube download, with its timeline: what took how long
+      var ys0 = playerStatus(), yf0 = ys0 && ys0.fetch;
+      if (yf0 && yf0.op !== 'search') {
+        live.push('## DESCARCARE (YT Player video ' + (ys0.version || '?') + ', client ' + (yf0.client || '?') + ', ' + (yf0.prefetched ? 'in avans' : (yf0.secs || '?') + ' s') + ')');
+        (yf0.tl || []).forEach(function (x) { live = live.concat(wrap(x, 105)); });
+      }
+      live.push('## AUDIO LIVE (cele mai noi sus)');
       if (audio) { var al2 = audio.lines(); live = live.concat(al2.slice(0, 4)); al2.slice(4).reverse().forEach(function (x) { live = live.concat(wrap(x, 105)); }); }
       // video decoder survey (ytp-probe section VIDEO)
       try {
@@ -88,7 +95,7 @@ mgu.run({
       var yst = ytReq ? playerStatus() : null, yf = yst && yst.fetch;
       if (yf) {
         live.push('## YOUTUBE (' + yf.state + ')');
-        ['q', 'uid', 'ca', 'df', 'mounted', 'tag', 'error', 'file', 'title', 'acodec', 'abr', 'asr', 'size', 'cmd'].forEach(function (k) { if (yf[k]) live = live.concat(wrap(k + ': ' + yf[k], 105)); });
+        ['q', 'client', 'secs', 'uid', 'ca', 'df', 'mounted', 'tag', 'error', 'file', 'title', 'acodec', 'abr', 'asr', 'size', 'cmd'].forEach(function (k) { if (yf[k]) live = live.concat(wrap(k + ': ' + yf[k], 105)); });
         (yf.tools || []).forEach(function (x) { live = live.concat(wrap('unealta: ' + x, 105)); });
         (yf.log || []).forEach(function (x) { live = live.concat(wrap(x, 105)); });
       }
@@ -304,7 +311,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.18.2', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.18.3', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
