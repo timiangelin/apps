@@ -272,7 +272,7 @@ function startFetch(req, uid, gid, isPre) {
     // already downloaded beforehand: play it now
     if (want && ready && ready.id === want && ready.file && fs.existsSync(ready.file)) {
       if (child) { try { child.kill('SIGKILL'); } catch (e) { /* */ } child = null; }
-      setFetch(readyFetch(ready, req.t)); ready = null; fgDoneAt = Date.now();
+      setFetch(readyFetch(ready, req.t)); ready = null;   // no YouTube request: the next prefetch need not wait
       return;
     }
     // being downloaded beforehand: wait for that one instead of starting again
@@ -283,6 +283,7 @@ function startFetch(req, uid, gid, isPre) {
       return;
     }
     killPre(); ready = null;
+    if (pendingPre && pendingPre.id === want) pendingPre = null;   // asked now: not again beforehand
   } else if (!isPre && pre && pchild) {
     // a search: never two YouTube requests at once; the prefetch starts again after it
     pendingPre = pre.again; killPre();
@@ -418,7 +419,7 @@ function pollPrefetch() {
     pendingPre = { id: r.id, keep: /^[A-Za-z0-9_-]{11}$/.test(r.keep || '') ? r.keep : '', uid: st.uid, gid: st.gid, t: r.t };
   });
   if (pre && !pchild) pre = null;   // a prefetch that could not start
-  if (!pendingPre || child || Date.now() - fgDoneAt < 5000) return;
+  if (!pendingPre || child || Date.now() - fgDoneAt < 2000) return;
   var p = pendingPre;
   if ((ready && ready.id === p.id) || (pre && pre.id === p.id)) { pendingPre = null; return; }
   if (pchild) killPre();
@@ -569,6 +570,6 @@ setInterval(function () {
 }, 250);
 
 setInterval(function () {
-  status({ version: '0.12.1', prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.12.2', prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });
