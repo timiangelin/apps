@@ -40,8 +40,11 @@ function create() {
     keys = [];
     var top = 110, kh = 72, gap = 8;
     ROWS.forEach(function (r, ri) {
-      var kw = 140, total = r.length * kw + (r.length - 1) * gap, x0 = (W - total) / 2;
+      // the last row also holds STERGE TOT (the whole text at once), two keys wide
+      var extra = ri === 3 ? 2 * 140 + gap : 0;
+      var kw = 140, total = r.length * kw + (r.length - 1) * gap + (extra ? gap + extra : 0), x0 = (W - total) / 2;
       for (var i = 0; i < r.length; i++) keys.push({ k: r[i], label: r[i], x: x0 + i * (kw + gap), y: top + ri * (kh + gap), w: kw, h: kh });
+      if (extra) keys.push({ k: 'clr', label: 'STERGE TOT', x: x0 + r.length * (kw + gap), y: top + ri * (kh + gap), w: extra, h: kh });
     });
     var y = top + 4 * (kh + gap), specials = [['space', 'SPATIU', 520], ['del', 'STERGE', 250], ['go', 'CAUTA', 320], ['back', 'INAPOI', 250]];
     var tw = specials.reduce(function (a, s) { return a + s[2]; }, 0) + gap * 3, x = (W - tw) / 2;
@@ -55,7 +58,7 @@ function create() {
     if (status) c.text(fit(c, status, 600, 24), W - 90, 64, 24, '#f5b041', { literal: true, align: 'right' });
     keys.forEach(function (k) {
       var on = pressed === k && Date.now() - pressedAt < 180;
-      var col = k.k === 'go' ? '#1f8b4c' : (k.k.length > 1 ? '#34495e' : '#2c3e50');
+      var col = k.k === 'go' ? '#1f8b4c' : k.k === 'clr' ? '#922b21' : (k.k.length > 1 ? '#34495e' : '#2c3e50');
       c.roundRect(k.x, k.y, k.w, k.h, 12, on ? '#5dade2' : col);
       c.text(k.label, k.x + k.w / 2, k.y + k.h / 2 + 13, k.label.length > 1 ? 30 : 38, '#ffffff', { literal: true, align: 'center' });
     });
@@ -68,6 +71,7 @@ function create() {
     pressed = k; pressedAt = Date.now();
     if (k.k === 'space') { if (text.length < 80 && text && text.slice(-1) !== ' ') text += ' '; return null; }
     if (k.k === 'del') { text = text.slice(0, -1); return null; }
+    if (k.k === 'clr') { text = ''; return null; }
     if (k.k === 'go') return text.trim() ? 'search' : null;
     if (k.k === 'back') return 'back';
     if (text.length < 80) text += k.k.toLowerCase();
