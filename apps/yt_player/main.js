@@ -92,7 +92,7 @@ mgu.run({
       if (view !== 'player') { view = 'player'; page = 1; return; }
       page = (page + 1) % pages();
     });
-    ctx.ui.onClick('BTN_SEARCH', function () { page = 0; view = 'keys'; });
+    ctx.ui.onClick('BTN_SEARCH', function () { page = 0; view = 'keys'; viewAt = Date.now(); });
     ctx.ui.onClick('BTN_PAUSE', function () {
       var st = audio.state();
       audio.button(/PLAY(?!ER)|STATE_PLAY/.test(st) && !/PAUSE|STOP/.test(st) ? 'PAUSE' : 'PLAY');
@@ -101,28 +101,30 @@ mgu.run({
 
     // YouTube: ytp-player runs yt-dlp (search, or fetch the audio into the media engine's tmpfs); we play it
     var ytReq = 0, ytOp = '', ytPlayed = 0, ytLine = '', ytLast = 0;
-    var results = [], qi = -1, now = null, endedAt = 0, wasPlaying = false;
+    var results = [], queue = [], qi = -1, now = null, endedAt = 0, wasPlaying = false, playStart = 0, playedMs = 0, lastTick = 0, viewAt = 0;
     function request(op, q) {
       ytReq = Date.now(); ytOp = op;
       try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-request.json'), JSON.stringify({ op: op, q: q, t: ytReq })); ytLine = op === 'search' ? 'Caut "' + q + '"...' : 'Descarc...'; }
       catch (e) { ytLine = 'nu pot scrie cererea: ' + e.message; }
     }
-    function playIndex(i) {
-      if (!results.length) { ytLine = 'Cauta intai ceva (butonul Cauta)'; return; }
-      qi = (i + results.length) % results.length;
-      now = results[qi];
+    // fromResults: a tap in the list makes that list the queue; otherwise next/auto-next stay in the queue
+    function playIndex(i, fromResults) {
+      if (fromResults) queue = results.slice();
+      if (!queue.length) { ytLine = 'Cauta intai ceva (butonul Cauta)'; return; }
+      qi = (i + queue.length) % queue.length;
+      now = queue[qi];
       view = 'player'; page = 0;
       request('play', now.id);
     }
     ctx.onTap(function (x, y) {
-      if (page !== 0) return;
+      if (page !== 0 || Date.now() - viewAt < 700) return;
       if (view === 'keys') {
         var r = ui.tapKeys(x, y);
-        if (r === 'search') { results = []; qi = -1; view = 'results'; request('search', ui.text()); }
+        if (r === 'search') { results = []; view = 'results'; viewAt = Date.now(); request('search', ui.text()); }
         else if (r === 'back') view = 'player';
       } else if (view === 'results') {
         var i = ui.tapResults(x, y);
-        if (i >= 0) playIndex(i);
+        if (i >= 0) { viewAt = Date.now(); playIndex(i, true); }
       }
     });
     function ytWatch(st) {
@@ -138,18 +140,26 @@ mgu.run({
           ytPlayed = ytReq;
           var meta = { id: f.id || (now && now.id), title: f.title || (now && now.title), artist: f.channel || (now && now.channel) };
           if (!now) now = meta;
-          wasPlaying = false;
+          wasPlaying = false; playedMs = 0; playStart = Date.now();
           audio.playPath(f.file, meta);
         }
       }
     }
     // the song ended (PLAY then STOP, not a pause): the next one in the results
+    // the song really ended: it played (counted only while PLAY) close to its full length, then STOP.
+    // Never while a new song is being fetched or started (the player stops briefly for each new file).
     function autoNext() {
-      var st = audio.state();
+      var st = audio.state(), t = Date.now();
       var playing = /STATE_PLAY/.test(st);
+      if (playing && lastTick) playedMs += t - lastTick;
+      lastTick = t;
       if (playing) wasPlaying = true;
-      if (wasPlaying && /STATE_STOP/.test(st) && results.length && Date.now() - endedAt > 5000) {
-        endedAt = Date.now(); wasPlaying = false;
+      var busy = ytReq && ytPlayed !== ytReq;              // a fetch in flight
+      if (busy || t - playStart < 15000) return;
+      var dur = (now && +now.duration) || 0;
+      var nearEnd = dur ? playedMs >= (dur - 8) * 1000 : playedMs >= 60000;
+      if (wasPlaying && nearEnd && /STATE_STOP/.test(st) && queue.length && t - endedAt > 5000) {
+        endedAt = t; wasPlaying = false;
         playIndex(qi + 1);
       }
     }
@@ -189,7 +199,7 @@ mgu.run({
         var stt = audio.state().replace(/"|PLAYER_STATE_/g, '');
         if (now) {
           c.text(fit(c, now.title, 800, 34), 60, 395, 34, '#ffffff', { literal: true });
-          c.text(fit(c, (now.channel || now.artist || '') + (qi >= 0 ? '   ·   ' + (qi + 1) + '/' + results.length : '') + '   ·   ' + stt, 800, 26), 60, 435, 26, '#aab7c4', { literal: true });
+          c.text(fit(c, (now.channel || now.artist || '') + (qi >= 0 ? '   ·   ' + (qi + 1) + '/' + queue.length : '') + '   ·   ' + stt, 800, 26), 60, 435, 26, '#aab7c4', { literal: true });
         } else c.text('Apasa "Cauta" si scrie ce vrei sa asculti', 60, 410, 30, '#aab7c4', { literal: true });
         if (ytLine) c.text(fit(c, ytLine, 800, 22), 60, 490, 22, '#f5b041', { literal: true });
         // the picture: only while parked
@@ -202,7 +212,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.11.2', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.11.3', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
