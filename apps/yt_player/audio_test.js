@@ -290,6 +290,13 @@ function create(ctx) {
     }).catch(function (e) { add('PLAY eroare: ' + (e && e.message || e)); return null; });
   }
   function isMuted() { return !!muted; }
+  // our song is what the car plays now (our connection to the speakers is up, or we paused it ourselves);
+  // false while the radio, a phone or USB has the speakers. Unknown (no list yet): true.
+  function ownsAudio() {
+    if (muted) return true;
+    if (!conns || !conns.length) return true;
+    return conns.some(function (c) { return c.sourceID === 1046 && !/DISCONNECT/.test(String(c.connectionState || '')); });
+  }
 
   return {
     log: function (t) { add(t); },
@@ -299,6 +306,7 @@ function create(ctx) {
     onItem: function (fn) { onItem = fn; },
     onKey: function (fn) { onKey = fn; getProxy().catch(function () {}); },
     isMuted: isMuted,
+    ownsAudio: ownsAudio,
     position: function () { return muted ? muted.at : playedMs; },
     state: function () { return state; },
     catalogNotes: catalog.notes,

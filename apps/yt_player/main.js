@@ -140,7 +140,10 @@ mgu.run({
     ctx.ui.onClick('BTN_SKIP', function () { playIndex(qi + 1); });
     // hard keys (console |<< >>|, steering wheel) from the car's control-elements services
     var keys = wheel.create(ctx, audio.log);
-    keys.onKey(function (d, f) { audio.log('-> ' + d + ' (' + f + ')'); if (queue.length) playIndex(qi + (d === 'NEXT' ? 1 : -1)); });
+    keys.onKey(function (d, f) {
+      audio.log('-> ' + d + ' (' + f + ')' + (audio.ownsAudio() ? '' : ': ignorat, alta sursa canta'));
+      if (queue.length && playingId && audio.ownsAudio()) playIndex(qi + (d === 'NEXT' ? 1 : -1));
+    });
     // steering wheel: next / previous / play-pause, whatever names this firmware forwards
     var lastKey = 0;
     // with the next songs in the player's playlist, the wheel's next/prev make the player switch item itself:
@@ -329,6 +332,21 @@ mgu.run({
     var last = null;
     var ps = null;
 
+    // the logic runs every second whether the app is on screen or not (ctx.loop only runs while it is shown):
+    // a finished download starts playing, the next song follows, keys work from any screen of the car
+    function logicTick() {
+      try {
+        var d = car ? car.data() : {};
+        var ok = !(parked ? parked.moving() : true) && d.stage === 'P';
+        ytLast = Date.now(); if (ytReq) ytWatch(playerStatus()); autoNext();
+        var vid = VIDEO_ON && now && playingId && now.id === playingId;
+        fs.writeFileSync(path.join(ctx.dataDir, 'yt-video.json'), JSON.stringify(vid ? {
+          id: now.id, pos: audio.position(), at: Date.now(), playing: /STATE_PLAY/.test(audio.state()) && !audio.isMuted(), show: ok && page === 0 && view === 'player'
+        } : { at: Date.now() }));
+      } catch (e) { /* next second */ }
+    }
+    setInterval(logicTick, 1000);
+
     ctx.loop('MAIN', 10, function () {
       var d = car ? car.data() : {};
       var moving = parked ? parked.moving() : true;   // fara verificare = blocat
@@ -339,18 +357,6 @@ mgu.run({
       var c = ctx.canvas(W, H);
       c.clear('#000000');
       if (page >= pages()) page = 0;
-      // the YouTube fetch is watched on every page
-      if (!ytLast || Date.now() - ytLast > 1000) {
-        ytLast = Date.now(); if (ytReq) ytWatch(playerStatus()); autoNext();
-        // video: the song playing, its position and whether the picture may show (parked)
-        var vid = VIDEO_ON && now && playingId && now.id === playingId;   // the video only for the song that already plays (never while the next one downloads)
-        try {
-          fs.writeFileSync(path.join(ctx.dataDir, 'yt-video.json'), JSON.stringify(vid ? {
-            id: now.id, pos: audio.position(), at: Date.now(), playing: /STATE_PLAY/.test(audio.state()) && !audio.isMuted(), show: ok && page === 0 && view === 'player'
-          } : { at: Date.now() }));
-        } catch (e) { /* */ }
-      }
-
       if (page === 0 && view === 'keys') {
         ui.drawKeys(c, ytLine);
       } else if (page === 0 && view === 'results') {
@@ -392,7 +398,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.19.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.19.1', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
