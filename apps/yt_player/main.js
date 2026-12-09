@@ -20,6 +20,8 @@ var VIDEO_ID = 1, VIDEO_PATH = '/dev/shm/mgu-video-ytplayer';
 rec.setVideo(VIDEO_ID, VIDEO_PATH);
 // the YouTube picture: RideTube's ytdec writes it here (ytp-player 0.9+ runs it)
 var YT_VIDEO_ID = 2;
+// media player only: no video download, no picture (set true to bring the video back)
+var VIDEO_ON = false;
 rec.setVideo(YT_VIDEO_ID, '/dev/shm/mgu-video-ridetube');
 function playerStatus() {
   try { return JSON.parse(fs.readFileSync('/run/ytp-player/status.json', 'utf8')); } catch (e) { return null; }
@@ -248,7 +250,7 @@ mgu.run({
       if (!ytLast || Date.now() - ytLast > 1000) {
         ytLast = Date.now(); if (ytReq) ytWatch(playerStatus()); autoNext();
         // video: the song playing, its position and whether the picture may show (parked)
-        var vid = now && playingId && now.id === playingId;   // the video only for the song that already plays (never while the next one downloads)
+        var vid = VIDEO_ON && now && playingId && now.id === playingId;   // the video only for the song that already plays (never while the next one downloads)
         try {
           fs.writeFileSync(path.join(ctx.dataDir, 'yt-video.json'), JSON.stringify(vid ? {
             id: now.id, pos: audio.position(), at: Date.now(), playing: /STATE_PLAY/.test(audio.state()) && !audio.isMuted(), show: ok && page === 0 && view === 'player'
@@ -262,8 +264,8 @@ mgu.run({
         ui.drawResults(c, results, now && now.id, ytLine);
       } else if (page === 0) {
         c.text('YT Player', 60, 80, 52, '#ffffff', { literal: true });
-        var color = ok ? '#2ecc71' : '#f39c12';
-        var label = ok ? 'PARCAT (P) - video permis' : (moving ? 'IN MERS - doar audio' : 'Pune in P pentru video');
+        var color = VIDEO_ON ? (ok ? '#2ecc71' : '#f39c12') : '#2e86de';
+        var label = !VIDEO_ON ? 'Media player' : ok ? 'PARCAT (P) - video permis' : (moving ? 'IN MERS - doar audio' : 'Pune in P pentru video');
         c.roundRect(60, 120, 780, 130, 24, color);
         c.text(label, 450, 205, 48, '#000000', { literal: true, align: 'center' });
         var spd = (typeof d.speed === 'number') ? Math.round(d.speed) + ' km/h' : '-- km/h';
@@ -278,20 +280,24 @@ mgu.run({
           c.text(fit(c, (now.channel || now.artist || '') + (qi >= 0 ? '   ·   ' + (qi + 1) + '/' + queue.length : '') + '   ·   ' + stt, 800, 26), 60, 435, 26, '#aab7c4', { literal: true });
         } else c.text('Apasa "Cauta" si scrie ce vrei sa asculti', 60, 410, 30, '#aab7c4', { literal: true });
         if (ytLine) c.text(fit(c, ytLine, 800, 22), 60, 490, 22, '#f5b041', { literal: true });
-        // the picture: only while parked
+        // the picture: only while parked (and only when the video is on)
         c.roundRect(900, 120, 640, 360, 16, '#111111');
-        var vs = st && st.video;
+        if (!VIDEO_ON) {
+          c.text('YT', 1220, 290, 120, '#e62117', { literal: true, align: 'center' });
+          c.text('Doar sunet', 1220, 380, 32, '#777777', { literal: true, align: 'center' });
+        } else
+        { var vs = st && st.video;
         if (ok && vs && vs.state === 'play') {
           c.video(YT_VIDEO_ID, 900, 120, 640, 360, 16);
         } else if (ok && !now && st && st.ok) {
           c.video(VIDEO_ID, 900, 120, 640, 360, 16);
         } else {
           c.text(!ok ? 'Imagine oprita in mers' : (vs && vs.state !== 'oprit' ? 'Video: ' + vs.state + '...' : 'Fara video'), 1220, 310, 32, '#777777', { literal: true, align: 'center' });
-        }
+        } }
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.16.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.17.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
