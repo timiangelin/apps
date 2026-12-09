@@ -253,6 +253,96 @@ setTimeout(function () {
   try { if (!tools || !tools.python || !tools.ytdlp) tools = findTools(); ensureCa(); if (tools.ytdlp) fs.readFileSync(tools.ytdlp); } catch (e) { /* */ }
 }, 3000);
 
+
+// ---------------------------------------------------------------------------------------------------------------
+// The worker: one Python process with yt-dlp already loaded (importing it costs seconds on the head unit), fed one
+// job at a time on stdin. It looks up the first search results while the list is read, so a tap only downloads.
+// It looks like a child process to startFetch (stdout lines YTP / YTR, close with a code), so the rest is the same.
+// If it cannot run, each fetch starts yt-dlp on its own as before.
+var WORKER_SRC = "# --- ytp worker: yt-dlp loaded once and kept running (the import costs seconds on the head unit) ---\n# argv: <yt-dlp zipapp> <node or ''> <cache dir or ''>\n# stdin, one JSON per line: {\"op\":\"search\"|\"play\"|\"cancel\", \"job\":N, \"q\":..., \"dir\":..., \"fallback\":bool}\n# stdout, one JSON per line: {\"ev\":\"ready\"} / {\"ev\":\"log\",\"job\",\"line\"} / {\"ev\":\"result\",\"job\",...} /\n#                            {\"ev\":\"done\",\"job\",...} / {\"ev\":\"fail\",\"job\",\"error\"}\n# After a search, the first results are looked up quietly (the stream URLs), so a tap on one only downloads.\nimport threading, time, copy, traceback, os, queue as _queue\nTAGMOD = {'__name__': 'tagm4a'}\nexec(TAG_SRC, TAGMOD)\nsys.path.insert(0, sys.argv[1])\nNODE = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else None\nCACHE = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else None\nFMT = '140/bestaudio[ext=m4a]/bestaudio'\n_out = threading.Lock()\n\n\ndef emit(**o):\n    with _out:\n        sys.stdout.write(json.dumps(o) + '\\n')\n        sys.stdout.flush()\n\n\nimport yt_dlp  # noqa: E402\n\n\nclass Cancel(Exception):\n    pass\n\n\nclass Log:\n    def __init__(self, job):\n        self.job = job\n\n    def debug(self, m):\n        if not str(m).startswith('[debug] '):\n            emit(ev='log', job=self.job, line=str(m)[:400])\n\n    def info(self, m):\n        emit(ev='log', job=self.job, line=str(m)[:400])\n\n    def warning(self, m):\n        emit(ev='log', job=self.job, line='WARNING: ' + str(m)[:400])\n\n    def error(self, m):\n        emit(ev='log', job=self.job, line=str(m)[:400])\n\n\ndef params(job, client=True, outdir=None, hook=None, flat=False):\n    p = {'logger': Log(job), 'quiet': False, 'no_warnings': False, 'noprogress': True, 'noplaylist': True,\n         'cachedir': CACHE or False, 'retries': 10, 'socket_timeout': 20, 'fixup': 'never',\n         'concurrent_fragment_downloads': 4}\n    if NODE:\n        p['js_runtimes'] = {'node': {'path': NODE}}\n    if flat:\n        p['extract_flat'] = 'in_playlist'\n    else:\n        p['format'] = FMT\n        if client:\n            # visionos: AAC 140 over https, no PO token, no JavaScript to solve\n            p['extractor_args'] = {'youtube': {'player_client': ['visionos']}}\n    if outdir:\n        p['outtmpl'] = {'default': outdir + '/%(id)s.%(ext)s'}\n    if hook:\n        p['progress_hooks'] = [hook]\n    return p\n\n\nINFOS = {}          # id -> (time, info, client): looked up after a search\nPLAYED = set()      # downloaded already: no look-up for these\nINFO_MAX_S = 1500   # stream URLs last hours; redo after 25 min\nCANCEL = threading.Event()\nCUR = {'job': None}\nJOBS = _queue.PriorityQueue()\n_seq = [0]\n\n\ndef put(prio, j):\n    _seq[0] += 1\n    JOBS.put((prio, _seq[0], j))\n\n\ndef vid_of(q):\n    import re\n    m = re.search(r'[?&]v=([A-Za-z0-9_-]{11})', q) or re.match(r'^([A-Za-z0-9_-]{11})$', q)\n    return m.group(1) if m else None\n\n\ndef do_search(j):\n    with yt_dlp.YoutubeDL(params(j['job'], flat=True)) as ydl:\n        info = ydl.extract_info(j['q'], download=False)\n    out = []\n    for e in (info or {}).get('entries') or []:\n        if e and e.get('id'):\n            out.append({'id': e.get('id'), 'title': e.get('title'), 'channel': e.get('channel') or e.get('uploader'),\n                        'duration': e.get('duration')})\n    emit(ev='result', job=j['job'], results=out[:20])\n    emit(ev='done', job=j['job'])\n    # the first results, looked up while the person reads the list\n    for r in out[:3]:\n        put(5, {'op': 'info', 'job': 0, 'id': r['id']})\n\n\ndef do_info(j):\n    vid = j['id']\n    if vid in PLAYED:\n        return\n    ent = INFOS.get(vid)\n    if ent and time.time() - ent[0] < INFO_MAX_S:\n        return\n    try:\n        with yt_dlp.YoutubeDL(params(0)) as ydl:\n            info = ydl.extract_info('https://www.youtube.com/watch?v=' + vid, download=False)\n        if info and info.get('formats'):\n            INFOS[vid] = (time.time(), ydl.sanitize_info(info), True)\n    except Exception:  # noqa: BLE001 - the play looks it up itself\n        pass\n\n\ndef do_play(j):\n    q = j['q']\n    vid = vid_of(q)\n    client = not j.get('fallback')\n    got = {}\n\n    def hook(d):\n        if CANCEL.is_set():\n            raise Cancel()\n        if d.get('status') == 'finished':\n            got['file'] = d.get('filename')\n\n    ent = INFOS.pop(vid, None) if vid else None\n    if vid:\n        PLAYED.add(vid)\n    with yt_dlp.YoutubeDL(params(j['job'], client, j['dir'], hook)) as ydl:\n        if ent and ent[2] == client and time.time() - ent[0] < INFO_MAX_S:\n            emit(ev='log', job=j['job'], line='[ytp] gasit deja din cautare: doar descarc')\n            info = ydl.process_ie_result(copy.deepcopy(ent[1]), download=True)\n        else:\n            info = ydl.extract_info(q, download=True)\n    if CANCEL.is_set():\n        raise Cancel()\n    rd = (info.get('requested_downloads') or [{}])[0] if info else {}\n    path = rd.get('filepath') or got.get('file')\n    if not path or not os.path.exists(path):\n        raise RuntimeError('niciun fisier dupa descarcare')\n    tag = ''\n    if path.endswith('.m4a') or path.endswith('.mp4'):\n        try:\n            import io, contextlib\n            buf = io.StringIO()\n            with contextlib.redirect_stdout(buf):\n                TAGMOD['main'](path, str(info.get('title') or '')[:200], str(info.get('channel') or info.get('uploader') or '')[:120])\n            tag = buf.getvalue().strip() or 'ok'\n        except BaseException as e:  # noqa: BLE001 - untagged still plays\n            tag = 'eroare ' + repr(e)[:200]\n    emit(ev='done', job=j['job'], filepath=path, title=info.get('title'), acodec=rd.get('acodec') or info.get('acodec'),\n         abr=rd.get('abr') or info.get('abr'), asr=rd.get('asr') or info.get('asr'), ext=rd.get('ext') or info.get('ext'),\n         channel=info.get('channel') or info.get('uploader'), duration=info.get('duration'), id=info.get('id'), tag=tag)\n\n\ndef run():\n    while True:\n        prio, _, j = JOBS.get()\n        if j['op'] == 'info':\n            # the priority queue hands out searches and plays first: a look-up runs only when none waits\n            do_info(j)\n            continue\n        CANCEL.clear()\n        CUR['job'] = j['job']\n        try:\n            if j['op'] == 'search':\n                do_search(j)\n            else:\n                do_play(j)\n        except Cancel:\n            emit(ev='fail', job=j['job'], error='anulat')\n        except BaseException as e:  # noqa: BLE001\n            msg = str(e) or repr(e)\n            emit(ev='log', job=j['job'], line='ERROR: ' + msg[:400])\n            emit(ev='fail', job=j['job'], error=msg[:300])\n        CUR['job'] = None\n\n\nthreading.Thread(target=run, daemon=True).start()\nemit(ev='ready', version=getattr(yt_dlp.version, '__version__', '?'))\nfor raw in sys.stdin:\n    try:\n        j = json.loads(raw)\n    except ValueError:\n        continue\n    if j.get('op') == 'cancel':\n        if CUR['job'] == j.get('job'):\n            CANCEL.set()\n        continue\n    put(0, j)\n";
+var worker = null, wUid = -1, wReady = false, wJobs = {}, wSeq = 0, wDeaths = 0, wNote = '';
+function workerSource() {
+  var lines = WRAP.split('\n');
+  var head = lines.slice(0, lines.length - 4).join('\n') + '\n';   // the DNS wrapper, without yt-dlp's main
+  head = head.replace('lease = json.load(open("/run/mgu-uplink/lease.json"))', 'try:\n    lease = json.load(open("/run/mgu-uplink/lease.json"))\nexcept Exception:\n    lease = {}');
+  // the lease's DNS servers change when the phone connects again: read them at each lookup
+  head = head.replace('    for srv in DNS:', '    try:\n        DNS[:] = json.load(open("/run/mgu-uplink/lease.json")).get("dns") or DNS\n    except Exception:\n        pass\n    for srv in DNS:');
+  return head + 'TAG_SRC = ' + JSON.stringify(TAG) + '\n' + WORKER_SRC;
+}
+function startWorker(uid, gid) {
+  if (worker && wUid === uid) return worker;
+  stopWorker();
+  if (wDeaths >= 3) return null;
+  if (!tools || !tools.python || !tools.ytdlp) tools = findTools();
+  if (!tools.python || !tools.ytdlp) return null;
+  try {
+    fs.writeFileSync('/run/ytp-player/worker.py', workerSource(), { mode: 420 });
+    try { fs.mkdirSync(DL, 493); } catch (e) { /* exists */ }
+    fs.chownSync(DL, uid, gid);
+  } catch (e) { wNote = 'worker: ' + e.message; return null; }
+  var ca = ensureCa(), cache = ensureCache(uid, gid) ? YTCACHE : '';
+  var env = { HOME: DL, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', PYTHONIOENCODING: 'utf-8', SSL_CERT_FILE: ca, REQUESTS_CA_BUNDLE: ca };
+  var w;
+  try { w = cp.spawn(tools.python, ['/run/ytp-player/worker.py', tools.ytdlp, tools.node || '', cache], { uid: uid, gid: gid, cwd: DL, env: env }); }
+  catch (e) { wNote = 'worker spawn: ' + e.message; return null; }
+  worker = w; wUid = uid; wReady = false; var buf = '', started = Date.now();
+  w.stdin.on('error', function () { /* gone */ });
+  w.stdout.on('data', function (b) {
+    buf += b; var i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      var l = buf.slice(0, i); buf = buf.slice(i + 1);
+      var m = null; try { m = JSON.parse(l); } catch (e) { continue; }
+      if (m.ev === 'ready') { wReady = true; wNote = 'worker gata in ' + ((Date.now() - started) / 1000).toFixed(1) + ' s, yt-dlp ' + m.version; continue; }
+      var job = wJobs[m.job]; if (!job) continue;
+      if (m.ev === 'log') job.stdout.emit('data', m.line + '\n');
+      else if (m.ev === 'result') (m.results || []).forEach(function (r) { job.stdout.emit('data', 'YTR ' + JSON.stringify(r) + '\n'); });
+      else if (m.ev === 'done') {
+        delete wJobs[m.job];
+        if (m.filepath) job.stdout.emit('data', 'YTP ' + JSON.stringify(m) + '\n');
+        job.emit('close', 0);
+      } else if (m.ev === 'fail') { delete wJobs[m.job]; job.stdout.emit('data', 'ERROR: ' + m.error + '\n'); job.emit('close', 1); }
+    }
+  });
+  w.stderr.on('data', function (b) { String(b).split('\n').filter(Boolean).slice(-2).forEach(function (l) { wNote = 'worker: ' + l.slice(0, 200); }); });
+  w.on('exit', function (code) {
+    if (worker !== w) return;
+    worker = null; wReady = false;
+    if (Date.now() - started < 60000) wDeaths++;
+    wNote = 'worker oprit (' + code + ')' + (wDeaths >= 3 ? ': folosesc yt-dlp separat' : '');
+    Object.keys(wJobs).forEach(function (k) { var j = wJobs[k]; delete wJobs[k]; j.stdout.emit('data', 'worker oprit\n'); j.emit('close', 1); });
+  });
+  return w;
+}
+function stopWorker() { if (worker) { var w = worker; worker = null; try { w.kill('SIGKILL'); } catch (e) { /* */ } } }
+// a job that looks like a child process
+function workerJob(req, f) {
+  var EE = require('events');
+  var job = new EE(); job.stdout = new EE(); job.stderr = new EE();
+  var id = ++wSeq; wJobs[id] = job;
+  job.kill = function () {
+    if (!wJobs[id]) return;
+    try { worker.stdin.write(JSON.stringify({ op: 'cancel', job: id }) + '\n'); } catch (e) { /* */ }
+    delete wJobs[id];
+    setImmediate(function () { job.emit('close', null); });   // like a killed process, after the caller moved on
+  };
+  var o = { op: req.op === 'search' ? 'search' : 'play', job: id, q: req.q, dir: DL, fallback: !!req.fallback };
+  try { worker.stdin.write(JSON.stringify(o) + '\n'); } catch (e) { delete wJobs[id]; return null; }
+  f.via = 'worker' + (wReady ? '' : ' (porneste)');
+  return job;
+}
+// at start: the worker for the app that asked last (its request file's owner), once there is internet
+setInterval(function () {
+  if (worker || wDeaths >= 3 || !fs.existsSync('/run/mgu-uplink/lease.json')) return;
+  try {
+    var base = '/var/opt/public/oap';
+    fs.readdirSync(base).some(function (d) {
+      var f = base + '/' + d + '/data/yt-request.json';
+      if (!fs.existsSync(f)) return false;
+      var st = fs.statSync(f); startWorker(st.uid, st.gid); return true;
+    });
+  } catch (e) { /* */ }
+}, 5000);
+
 function setFetch(o) { fetch = o; }
 
 // Prefetch: while a song plays, the app names the next one in its queue (yt-prefetch.json); we download it
@@ -339,10 +429,15 @@ function startFetch(req, uid, gid, isPre) {
   f.state = 'descarc';
   f.cmd = args.slice(1).join(' ').slice(0, 500);
   var env = { HOME: DL, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', PYTHONIOENCODING: 'utf-8', SSL_CERT_FILE: ca, REQUESTS_CA_BUNDLE: ca };
-  var proc;
-  try { proc = cp.spawn(tools.python, args, { uid: uid, gid: gid, cwd: DL, env: env }); } catch (e) { f.state = 'eroare'; f.error = 'spawn: ' + e.message; if (isPre) pre = null; return; }
+  var proc = null;
+  if (startWorker(uid, gid)) proc = workerJob(req, f);
+  if (!proc) {
+    f.via = 'yt-dlp separat';
+    try { proc = cp.spawn(tools.python, args, { uid: uid, gid: gid, cwd: DL, env: env }); } catch (e) { f.state = 'eroare'; f.error = 'spawn: ' + e.message; if (isPre) pre = null; return; }
+  }
+  f.worker = wNote;
   if (isPre) pchild = proc; else child = proc;
-  f.tl = ['+0.0 s  pornesc yt-dlp'];
+  f.tl = ['+0.0 s  pornesc (' + f.via + ')'];
   function mark(l) { if (f.tl.length < 14) f.tl.push('+' + ((Date.now() - f.started) / 1000).toFixed(1) + ' s  ' + l.replace(/^YTP .*/, 'gata: fisierul scris').slice(0, 90)); }
   function line(b) {
     String(b).split('\n').filter(Boolean).forEach(function (l) {
@@ -351,7 +446,7 @@ function startFetch(req, uid, gid, isPre) {
       if (m) {
         // JSON: a title may hold any character, '|' included
         var o = {}; try { o = JSON.parse(m[1]); } catch (e) { f.log.push('YTP? ' + m[1].slice(0, 200)); }
-        f.file = o.filepath; f.title = o.title; f.acodec = o.acodec; f.abr = o.abr; f.asr = o.asr; f.ext = o.ext; f.channel = o.channel; f.duration = o.duration; f.id = o.id;
+        f.file = o.filepath; if (o.tag) f.tag = o.tag; f.title = o.title; f.acodec = o.acodec; f.abr = o.abr; f.asr = o.asr; f.ext = o.ext; f.channel = o.channel; f.duration = o.duration; f.id = o.id;
       } else if (r) {
         var q = {}; try { q = JSON.parse(r[1]); } catch (e) { /* */ }
         if (q.id && f.results.length < 20) f.results.push({ id: q.id, title: q.title, channel: q.channel, duration: q.duration });
@@ -372,7 +467,7 @@ function startFetch(req, uid, gid, isPre) {
     }
     if (f.op === 'search') { f.secs = Math.round((Date.now() - f.started) / 100) / 10; f.state = f.results.length ? 'gata' : 'eroare'; if (!f.results.length) f.error = 'niciun rezultat (cod ' + code + ')'; return; }
     if (f.file && fs.existsSync(f.file)) {
-      if (/\.(m4a|mp4)$/.test(f.file)) {
+      if (!f.tag && /\.(m4a|mp4)$/.test(f.file)) {
         try {
           fs.writeFileSync('/run/ytp-player/tagm4a.py', TAG, { mode: 420 });
           f.tag = cp.execFileSync(tools.python, ['-I', '/run/ytp-player/tagm4a.py', f.file, String(f.title || '').slice(0, 200), String(f.channel || '').slice(0, 120)],
@@ -570,6 +665,6 @@ setInterval(function () {
 }, 250);
 
 setInterval(function () {
-  status({ version: '0.12.2', prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.13.0', prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });

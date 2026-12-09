@@ -1,0 +1,193 @@
+# --- ytp worker: yt-dlp loaded once and kept running (the import costs seconds on the head unit) ---
+# argv: <yt-dlp zipapp> <node or ''> <cache dir or ''>
+# stdin, one JSON per line: {"op":"search"|"play"|"cancel", "job":N, "q":..., "dir":..., "fallback":bool}
+# stdout, one JSON per line: {"ev":"ready"} / {"ev":"log","job","line"} / {"ev":"result","job",...} /
+#                            {"ev":"done","job",...} / {"ev":"fail","job","error"}
+# After a search, the first results are looked up quietly (the stream URLs), so a tap on one only downloads.
+import threading, time, copy, traceback, os, queue as _queue
+sys.path.insert(0, sys.argv[1])
+NODE = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else None
+CACHE = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else None
+FMT = '140/bestaudio[ext=m4a]/bestaudio'
+_out = threading.Lock()
+
+
+def emit(**o):
+    with _out:
+        sys.stdout.write(json.dumps(o) + '\n')
+        sys.stdout.flush()
+
+
+import yt_dlp  # noqa: E402
+
+
+class Cancel(Exception):
+    pass
+
+
+class Log:
+    def __init__(self, job):
+        self.job = job
+
+    def debug(self, m):
+        if not str(m).startswith('[debug] '):
+            emit(ev='log', job=self.job, line=str(m)[:400])
+
+    def info(self, m):
+        emit(ev='log', job=self.job, line=str(m)[:400])
+
+    def warning(self, m):
+        emit(ev='log', job=self.job, line='WARNING: ' + str(m)[:400])
+
+    def error(self, m):
+        emit(ev='log', job=self.job, line=str(m)[:400])
+
+
+def params(job, client=True, outdir=None, hook=None, flat=False):
+    p = {'logger': Log(job), 'quiet': False, 'no_warnings': False, 'noprogress': True, 'noplaylist': True,
+         'cachedir': CACHE or False, 'retries': 10, 'socket_timeout': 20, 'fixup': 'never',
+         'concurrent_fragment_downloads': 4}
+    if NODE:
+        p['js_runtimes'] = {'node': {'path': NODE}}
+    if flat:
+        p['extract_flat'] = 'in_playlist'
+    else:
+        p['format'] = FMT
+        if client:
+            # visionos: AAC 140 over https, no PO token, no JavaScript to solve
+            p['extractor_args'] = {'youtube': {'player_client': ['visionos']}}
+    if outdir:
+        p['outtmpl'] = {'default': outdir + '/%(id)s.%(ext)s'}
+    if hook:
+        p['progress_hooks'] = [hook]
+    return p
+
+
+INFOS = {}          # id -> (time, info, client): looked up after a search
+PLAYED = set()      # downloaded already: no look-up for these
+INFO_MAX_S = 1500   # stream URLs last hours; redo after 25 min
+CANCEL = threading.Event()
+CUR = {'job': None}
+JOBS = _queue.PriorityQueue()
+_seq = [0]
+
+
+def put(prio, j):
+    _seq[0] += 1
+    JOBS.put((prio, _seq[0], j))
+
+
+def vid_of(q):
+    import re
+    m = re.search(r'[?&]v=([A-Za-z0-9_-]{11})', q) or re.match(r'^([A-Za-z0-9_-]{11})$', q)
+    return m.group(1) if m else None
+
+
+def do_search(j):
+    with yt_dlp.YoutubeDL(params(j['job'], flat=True)) as ydl:
+        info = ydl.extract_info(j['q'], download=False)
+    out = []
+    for e in (info or {}).get('entries') or []:
+        if e and e.get('id'):
+            out.append({'id': e.get('id'), 'title': e.get('title'), 'channel': e.get('channel') or e.get('uploader'),
+                        'duration': e.get('duration')})
+    emit(ev='result', job=j['job'], results=out[:20])
+    emit(ev='done', job=j['job'])
+    # the first results, looked up while the person reads the list
+    for r in out[:3]:
+        put(5, {'op': 'info', 'job': 0, 'id': r['id']})
+
+
+def do_info(j):
+    vid = j['id']
+    if vid in PLAYED:
+        return
+    ent = INFOS.get(vid)
+    if ent and time.time() - ent[0] < INFO_MAX_S:
+        return
+    try:
+        with yt_dlp.YoutubeDL(params(0)) as ydl:
+            info = ydl.extract_info('https://www.youtube.com/watch?v=' + vid, download=False)
+        if info and info.get('formats'):
+            INFOS[vid] = (time.time(), ydl.sanitize_info(info), True)
+    except Exception:  # noqa: BLE001 - the play looks it up itself
+        pass
+
+
+def do_play(j):
+    q = j['q']
+    vid = vid_of(q)
+    client = not j.get('fallback')
+    got = {}
+
+    def hook(d):
+        if CANCEL.is_set():
+            raise Cancel()
+        if d.get('status') == 'finished':
+            got['file'] = d.get('filename')
+
+    ent = INFOS.pop(vid, None) if vid else None
+    if vid:
+        PLAYED.add(vid)
+    with yt_dlp.YoutubeDL(params(j['job'], client, j['dir'], hook)) as ydl:
+        if ent and ent[2] == client and time.time() - ent[0] < INFO_MAX_S:
+            emit(ev='log', job=j['job'], line='[ytp] gasit deja din cautare: doar descarc')
+            info = ydl.process_ie_result(copy.deepcopy(ent[1]), download=True)
+        else:
+            info = ydl.extract_info(q, download=True)
+    if CANCEL.is_set():
+        raise Cancel()
+    rd = (info.get('requested_downloads') or [{}])[0] if info else {}
+    path = rd.get('filepath') or got.get('file')
+    if not path or not os.path.exists(path):
+        raise RuntimeError('niciun fisier dupa descarcare')
+    tag = ''
+    if path.endswith('.m4a') or path.endswith('.mp4'):
+        try:
+            import io, contextlib
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                TAGMOD['main'](path, str(info.get('title') or '')[:200], str(info.get('channel') or info.get('uploader') or '')[:120])
+            tag = buf.getvalue().strip() or 'ok'
+        except BaseException as e:  # noqa: BLE001 - untagged still plays
+            tag = 'eroare ' + repr(e)[:200]
+    emit(ev='done', job=j['job'], filepath=path, title=info.get('title'), acodec=rd.get('acodec') or info.get('acodec'),
+         abr=rd.get('abr') or info.get('abr'), asr=rd.get('asr') or info.get('asr'), ext=rd.get('ext') or info.get('ext'),
+         channel=info.get('channel') or info.get('uploader'), duration=info.get('duration'), id=info.get('id'), tag=tag)
+
+
+def run():
+    while True:
+        prio, _, j = JOBS.get()
+        if j['op'] == 'info':
+            # the priority queue hands out searches and plays first: a look-up runs only when none waits
+            do_info(j)
+            continue
+        CANCEL.clear()
+        CUR['job'] = j['job']
+        try:
+            if j['op'] == 'search':
+                do_search(j)
+            else:
+                do_play(j)
+        except Cancel:
+            emit(ev='fail', job=j['job'], error='anulat')
+        except BaseException as e:  # noqa: BLE001
+            msg = str(e) or repr(e)
+            emit(ev='log', job=j['job'], line='ERROR: ' + msg[:400])
+            emit(ev='fail', job=j['job'], error=msg[:300])
+        CUR['job'] = None
+
+
+threading.Thread(target=run, daemon=True).start()
+emit(ev='ready', version=getattr(yt_dlp.version, '__version__', '?'))
+for raw in sys.stdin:
+    try:
+        j = json.loads(raw)
+    except ValueError:
+        continue
+    if j.get('op') == 'cancel':
+        if CUR['job'] == j.get('job'):
+            CANCEL.set()
+        continue
+    put(0, j)

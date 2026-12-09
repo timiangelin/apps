@@ -62,6 +62,7 @@ mgu.run({
       if (yf0 && yf0.op !== 'search') {
         live.push('## DESCARCARE (YT Player video ' + (ys0.version || '?') + ', client ' + (yf0.client || '?') + ', ' + (yf0.prefetched ? 'in avans' : (yf0.secs || '?') + ' s') + ')');
         (yf0.tl || []).forEach(function (x) { live = live.concat(wrap(x, 105)); });
+        if (yf0.worker) live = live.concat(wrap('  ' + yf0.worker, 105));
       }
       live.push('## AUDIO LIVE (cele mai noi sus)');
       if (audio) { var al2 = audio.lines(); live = live.concat(al2.slice(0, 4)); al2.slice(4).reverse().forEach(function (x) { live = live.concat(wrap(x, 105)); }); }
@@ -311,7 +312,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.18.3', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.18.4', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
