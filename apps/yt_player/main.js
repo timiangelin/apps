@@ -134,13 +134,14 @@ mgu.run({
       if (!f || f.t !== ytReq) { ytLine = 'astept componenta YT Player video (0.7.0+)...'; return; }
       if (f.state === 'descarc' || f.state === 'caut') ytLine = (f.op === 'search' ? 'Caut... ' : 'Descarc ' + (now ? now.title : '') + '... ') + ((f.log || []).slice(-1)[0] || '');
       else if (f.state === 'eroare') ytLine = 'eroare: ' + (f.error || '') + ' ' + ((f.log || []).slice(-1)[0] || '');
-      else if (f.state === 'gata' && f.op === 'search') { ytLine = f.results.length + ' rezultate'; if (!results.length) results = f.results; }
+      else if (f.state === 'gata' && f.op === 'search') { ytLine = f.results.length + ' rezultate'; if (!results.length) results = f.results.map(function (r) { return { id: r.id, title: ytUi.clean(r.title), channel: ytUi.clean(r.channel), duration: r.duration }; }); }
       else if (f.state === 'gata') {
         ytLine = (f.acodec || '?') + ' ' + (f.abr ? Math.round(f.abr) + ' kbps' : '') + ' ' + (f.asr ? f.asr + ' Hz' : '');
         if (ytPlayed !== ytReq) {
           ytPlayed = ytReq;
           var meta = { id: f.id || (now && now.id), title: f.title || (now && now.title), artist: f.channel || (now && now.channel) };
-          if (!now) now = meta;
+          var shown = { title: ytUi.clean(meta.title), channel: ytUi.clean(meta.artist) };
+          if (!now) now = { id: meta.id, title: shown.title, channel: shown.channel };
           wasPlaying = false; playedMs = 0; playStart = Date.now();
           audio.playPath(f.file, meta);
         }
@@ -213,7 +214,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.12.4', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.12.5', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {

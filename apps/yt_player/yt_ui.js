@@ -21,6 +21,17 @@ function dur(d) {
   return Math.floor(d / 60) + ':' + ('0' + d % 60).slice(-2);
 }
 
+// the kit's font has ASCII only (+ a few symbols): letters with diacritics become their base letter, the rest
+// (emoji, other scripts) goes away; runs of spaces / separators are tidied
+var MAP = { 'ș': 's', 'ş': 's', 'ț': 't', 'ţ': 't', 'Ș': 'S', 'Ş': 'S', 'Ț': 'T', 'Ţ': 'T', 'ă': 'a', 'â': 'a', 'î': 'i', 'Ă': 'A', 'Â': 'A', 'Î': 'I',
+            'ß': 'ss', 'æ': 'ae', 'Æ': 'AE', 'ø': 'o', 'Ø': 'O', 'ł': 'l', 'Ł': 'L', 'đ': 'd', 'Đ': 'D', '‘': "'", '’': "'", '“': '"', '”': '"', '„': '"' };
+function clean(str) {
+  var t = String(str == null ? '' : str).replace(/[\s\S]/g, function (c) { return MAP[c] || c; });
+  try { t = t.normalize('NFD'); } catch (e) { /* no ICU: MAP covered Romanian */ }
+  t = t.replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e–—…·×°]/g, ' ');
+  return t.replace(/\s{2,}/g, ' ').replace(/^[\s|\-–—]+|[\s|\-–—]+$/g, '').trim();
+}
+
 function create() {
   var text = '', keys = [], rows = [], pressed = null, pressedAt = 0;
 
@@ -91,4 +102,4 @@ function create() {
   };
 }
 
-module.exports = { create: create, dur: dur };
+module.exports = { create: create, dur: dur, clean: clean };
