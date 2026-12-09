@@ -244,10 +244,10 @@ function startFetch(req, uid, gid) {
   var args;
   if (req.op === 'search') {
     f.results = [];
-    args = ['/run/ytp-player/fetch.py', tools.ytdlp, '--no-cache-dir', '--flat-playlist', '--print', 'YTR %(id)s|%(title)s|%(channel)s|%(duration)s', req.q];
+    args = ['/run/ytp-player/fetch.py', tools.ytdlp, '--no-cache-dir', '--flat-playlist', '--print', 'YTR %(.{id,title,channel,duration})j', req.q];
   } else {
     args = ['/run/ytp-player/fetch.py', tools.ytdlp, '--no-playlist', '--no-progress', '--no-cache-dir', '-f', '140/bestaudio[ext=m4a]/bestaudio',
-      '-o', DL + '/%(id)s.%(ext)s', '--print', 'after_move:YTP %(filepath)s|%(title)s|%(acodec)s|%(abr)s|%(asr)s|%(ext)s|%(channel)s|%(duration)s|%(id)s', '--no-simulate'];
+      '-o', DL + '/%(id)s.%(ext)s', '--print', 'after_move:YTP %(.{filepath,title,acodec,abr,asr,ext,channel,duration,id})j', '--no-simulate'];
   }
   if (tools.node) args.push('--js-runtimes', 'node:' + tools.node);
   if (req.op !== 'search') args.push(req.q);
@@ -272,11 +272,12 @@ function startFetch(req, uid, gid) {
     String(b).split('\n').filter(Boolean).forEach(function (l) {
       var m = /^YTP (.+)$/.exec(l), r = /^YTR (.+)$/.exec(l);
       if (m) {
-        var p = m[1].split('|');
-        f.file = p[0]; f.title = p[1]; f.acodec = p[2]; f.abr = p[3]; f.asr = p[4]; f.ext = p[5]; f.channel = p[6]; f.duration = p[7]; f.id = p[8];
+        // JSON: a title may hold any character, '|' included
+        var o = {}; try { o = JSON.parse(m[1]); } catch (e) { f.log.push('YTP? ' + m[1].slice(0, 200)); }
+        f.file = o.filepath; f.title = o.title; f.acodec = o.acodec; f.abr = o.abr; f.asr = o.asr; f.ext = o.ext; f.channel = o.channel; f.duration = o.duration; f.id = o.id;
       } else if (r) {
-        var q = r[1].split('|');
-        if (q[0] && f.results.length < 20) f.results.push({ id: q[0], title: q[1], channel: q[2], duration: q[3] });
+        var q = {}; try { q = JSON.parse(r[1]); } catch (e) { /* */ }
+        if (q.id && f.results.length < 20) f.results.push({ id: q.id, title: q.title, channel: q.channel, duration: q.duration });
       } else { f.log.push(l.slice(0, 400)); if (f.log.length > 20) f.log.shift(); }
     });
   }
@@ -316,6 +317,6 @@ function pollRequest() {
 setInterval(pollRequest, 1000);
 
 setInterval(function () {
-  status({ version: '0.7.0', tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.7.1', tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });
