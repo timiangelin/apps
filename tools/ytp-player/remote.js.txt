@@ -1,11 +1,11 @@
 'use strict';
 // MEDIA YOUTUBE phone remote: a page the car serves to a phone (on the phone's hotspot / USB tethering, or on the
 // car's Wi-Fi). Runs as the app's own uid, started by ytp-player only while the remote is on.
-//   stdin (one JSON line): {"port", "token", "dir"}   dir: the app's data folder
-// The phone's actions go to <dir>/yt-remote.json {t, do, q?, i?}, which the app carries out; the page shows what
-// the app writes to <dir>/yt-now.json. Every /api call needs "Authorization: Bearer <token>" (the token is in the
+//   stdin: {"port", "token"} first, then {"now": {...}} each second: what the app shows (ytp-player reads it)
+//   stdout: {"listening": true} | {"error"} | {"act": {do, q?, i?, id?}}: ytp-player hands the phone's action to the app
+// (this process touches no file: the app's folder may be open to the app's groups only, which it does not have) Every /api call needs "Authorization: Bearer <token>" (the token is in the
 // QR code's link, after #, so it is never in a request line). 10 wrong tokens from an address: 429 from then on.
-var http = require('http'), fs = require('fs'), crypto = require('crypto');
+var http = require('http'), crypto = require('crypto');
 var cfg = null, buf = '', wrong = {}, lastDo = 0;
 
 function same(a, b) {
@@ -17,13 +17,9 @@ function send(res, code, type, body) {
   res.end(body);
 }
 function json(res, code, o) { send(res, code, 'application/json; charset=utf-8', JSON.stringify(o)); }
-function readNow() { try { return JSON.parse(fs.readFileSync(cfg.dir + '/yt-now.json', 'utf8')); } catch (e) { return null; } }
-function act(o) {
-  var tmp = cfg.dir + '/yt-remote.json.tmp';
-  o.t = Date.now();
-  fs.writeFileSync(tmp, JSON.stringify(o));
-  fs.renameSync(tmp, cfg.dir + '/yt-remote.json');
-}
+var nowState = null, nowAt = 0, nowErr = '';
+function readNow() { return nowState && Date.now() - nowAt < 6000 ? nowState : { error: 'aplicatia nu raspunde' + (nowErr ? ' (' + nowErr + ')' : '') + ': deschide MEDIA YOUTUBE pe ecranul masinii' }; }
+function act(o) { process.stdout.write(JSON.stringify({ act: o }) + '\n'); }
 
 function handle(req, res) {
   var ip = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
@@ -33,7 +29,7 @@ function handle(req, res) {
   var auth = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   if ((wrong[ip] || 0) >= 10 && !same(auth, cfg.token)) return json(res, 429, { error: 'prea multe incercari' });
   if (!auth || !same(auth, cfg.token)) { wrong[ip] = (wrong[ip] || 0) + 1; return json(res, 401, { error: 'scaneaza codul de pe ecranul masinii' }); }
-  if (req.method === 'GET' && path === '/api/state') return json(res, 200, readNow() || { error: 'aplicatia nu raspunde' });
+  if (req.method === 'GET' && path === '/api/state') return json(res, 200, readNow());
   if (req.method === 'POST' && path === '/api/do') {
     var body = '';
     req.on('data', function (d) { body += d; if (body.length > 4096) req.destroy(); });
@@ -58,11 +54,17 @@ function handle(req, res) {
 
 process.stdin.on('data', function (d) {
   buf += d;
-  var i = buf.indexOf('\n');
-  if (cfg || i < 0) return;
-  cfg = JSON.parse(buf.slice(0, i));
-  var srv = http.createServer(handle);
-  srv.on('error', function (e) { process.stdout.write(JSON.stringify({ error: e.message }) + '\n'); process.exit(1); });
-  srv.listen(cfg.port, '0.0.0.0', function () { process.stdout.write(JSON.stringify({ listening: true }) + '\n'); });
+  var i;
+  while ((i = buf.indexOf('\n')) >= 0) {
+    var line = buf.slice(0, i); buf = buf.slice(i + 1);
+    var m = null; try { m = JSON.parse(line); } catch (e) { continue; }
+    if (!cfg) {
+      cfg = m;
+      var srv = http.createServer(handle);
+      srv.on('error', function (e) { process.stdout.write(JSON.stringify({ error: e.message }) + '\n'); process.exit(1); });
+      srv.listen(cfg.port, '0.0.0.0', function () { process.stdout.write(JSON.stringify({ listening: true }) + '\n'); });
+    } else if (m && m.now) { nowState = m.now; nowAt = Date.now(); nowErr = ''; }
+    else if (m && m.nowErr) nowErr = String(m.nowErr).slice(0, 80);
+  }
 });
 process.stdin.on('end', function () { process.exit(0); });

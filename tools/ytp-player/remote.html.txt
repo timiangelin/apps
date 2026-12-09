@@ -23,7 +23,7 @@
   .track { flex: 1; height: 6px; background: rgba(255,255,255,.18); border-radius: 3px; overflow: hidden; }
   .fill { height: 100%; width: 0; background: #fff; border-radius: 3px; }
   .ctl { display: flex; justify-content: center; align-items: center; gap: 26px; margin-top: 10px; }
-  .ctl button { border: 0; border-radius: 50%; width: 64px; height: 64px; background: rgba(255,255,255,.12); color: #fff; font-size: 24px; }
+  .ctl button { display: flex; align-items: center; justify-content: center; border: 0; border-radius: 50%; width: 64px; height: 64px; background: rgba(255,255,255,.12); color: #fff; font-size: 24px; }
   .ctl button.big { width: 80px; height: 80px; background: #fff; color: var(--bg); font-size: 30px; }
   .line { color: var(--gold); font-size: 13px; margin-top: 8px; min-height: 17px; text-align: center; }
   form { display: flex; gap: 8px; margin: 18px 0 10px; }
@@ -50,9 +50,9 @@
     <div class="a" id="artist">Caută o piesă mai jos</div>
     <div class="bar"><span id="pos">0:00</span><div class="track"><div class="fill" id="fill"></div></div><span id="dur">--:--</span></div>
     <div class="ctl">
-      <button id="prev" aria-label="Anterioara">&#9198;</button>
-      <button id="play" class="big" aria-label="Pauză / Play">&#9199;</button>
-      <button id="next" aria-label="Următoarea">&#9197;</button>
+      <button id="prev" aria-label="Anterioara"><svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+      <button id="play" class="big" aria-label="Pauză / Play"><svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>
+      <button id="next" aria-label="Următoarea"><svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
     </div>
     <div class="line" id="line"></div>
   </section>
@@ -97,7 +97,7 @@
     var src = thumb(s.id); if ($('img').getAttribute('src') !== src) { $('img').style.visibility = 'visible'; $('img').setAttribute('src', src); }
     $('pos').textContent = mmss(s.pos); $('dur').textContent = s.dur ? mmss(s.dur) : '--:--';
     $('fill').style.width = (s.dur ? Math.min(100, 100 * s.pos / s.dur) : 0) + '%';
-    $('play').innerHTML = s.playing ? '&#10074;&#10074;' : '&#9654;';
+    $('play').innerHTML = '<svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor">' + (s.playing ? '<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>' : '<path d="M8 5v14l11-7z"/>') + '</svg>';
     $('line').textContent = s.line || '';
     var key = JSON.stringify([s.results, s.queue, s.id, s.qi]);
     if (key !== last) {
