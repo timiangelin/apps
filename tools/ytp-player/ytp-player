@@ -226,6 +226,33 @@ var WRAP = [
 // tagm4a.py: iTunes tags (title / artist) written into the downloaded m4a, so the car shows them like a USB file
 var TAG = "# tagm4a.py <file.m4a> <title> <artist>: writes iTunes tags (moov/udta/meta/ilst \u00a9nam \u00a9ART) in place.\n# Works for plain MP4 (shifts stco/co64 when mdat follows moov) and fragmented / DASH m4a (moof offsets are\n# relative to their moof; sidx offsets are relative to sidx, both untouched by growing moov).\nimport struct, sys\n\ndef boxes(b, start, end):\n    i = start\n    while i + 8 <= end:\n        size, typ = struct.unpack('>I4s', b[i:i + 8]); hdr = 8\n        if size == 1: size = struct.unpack('>Q', b[i + 8:i + 16])[0]; hdr = 16\n        elif size == 0: size = end - i\n        if size < hdr or i + size > end: break\n        yield i, size, typ, hdr\n        i += size\n\ndef box(typ, payload): return struct.pack('>I4s', 8 + len(payload), typ) + payload\n\ndef ilst(title, artist):\n    def item(code, text):\n        data = box(b'data', struct.pack('>II', 1, 0) + text.encode('utf-8'))\n        return box(code, data)\n    return box(b'ilst', item(b'\\xa9nam', title) + item(b'\\xa9ART', artist) + item(b'\\xa9alb', 'YouTube'))\n\ndef meta(title, artist):\n    hdlr = box(b'hdlr', struct.pack('>I', 0) + struct.pack('>I', 0) + b'mdir' + b'appl' + b'\\0' * 8 + b'\\0')\n    return box(b'meta', struct.pack('>I', 0) + hdlr + ilst(title, artist))\n\ndef main(path, title, artist):\n    b = bytearray(open(path, 'rb').read())\n    top = list(boxes(b, 0, len(b)))\n    moov = [x for x in top if x[2] == b'moov']\n    if not moov: raise SystemExit('no moov')\n    mi, ms, _, mh = moov[0]\n    mdat_after = any(x[2] == b'mdat' and x[0] > mi for x in top)\n    # drop an existing udta, build the new one\n    body = bytearray()\n    for i, s, t, h in boxes(b, mi + mh, mi + ms):\n        if t != b'udta': body += b[i:i + s]\n    body += box(b'udta', meta(title, artist))\n    new_moov = bytearray(box(b'moov', bytes(body)))\n    delta = len(new_moov) - ms\n    if delta and mdat_after:\n        # shift chunk offsets inside the new moov\n        def walk(start, end):\n            for i, s, t, h in boxes(new_moov, start, end):\n                if t in (b'trak', b'mdia', b'minf', b'stbl'): walk(i + h, i + s)\n                elif t == b'stco':\n                    n = struct.unpack('>I', new_moov[i + h + 4:i + h + 8])[0]\n                    for k in range(n):\n                        o = i + h + 8 + 4 * k\n                        struct.pack_into('>I', new_moov, o, struct.unpack('>I', new_moov[o:o + 4])[0] + delta)\n                elif t == b'co64':\n                    n = struct.unpack('>I', new_moov[i + h + 4:i + h + 8])[0]\n                    for k in range(n):\n                        o = i + h + 8 + 8 * k\n                        struct.pack_into('>Q', new_moov, o, struct.unpack('>Q', new_moov[o:o + 8])[0] + delta)\n        walk(8, len(new_moov))\n    out = b[:mi] + new_moov + b[mi + ms:]\n    tmp = path + '.tag'\n    open(tmp, 'wb').write(out)\n    import os; os.replace(tmp, path)\n    print('TAGGED %d' % delta)\n\nif __name__ == '__main__':\n    main(sys.argv[1], sys.argv[2], sys.argv[3])\n";
 
+// CA certificates for Python's TLS (mgu-python has none of its own): Mozilla's list from node 22, else the unit's
+function ensureCa() {
+  var ca = '/run/ytp-player/ca.pem';
+  try {
+    if (!fs.existsSync(ca) || fs.statSync(ca).size < 50000) {
+      var pem = '';
+      if (tools && tools.node) pem = sh(tools.node + " -e \"process.stdout.write(require('tls').rootCertificates.join('\\n'))\"");
+      if (pem.length < 50000) ['/etc/ssl/certs/ca-certificates.crt', '/etc/ssl/cert.pem', '/etc/pki/tls/certs/ca-bundle.crt', '/usr/lib/ssl/cert.pem'].some(function (p) {
+        try { var d = fs.readFileSync(p, 'utf8'); if (d.length > 50000) { pem = d; return true; } } catch (e) { /* */ } return false;
+      });
+      if (pem.length > 50000) fs.writeFileSync(ca, pem + '\n', { mode: 420 });
+    }
+  } catch (e) { /* reported by the fetch */ }
+  return ca;
+}
+// yt-dlp's cache (YouTube's player code and its solved signatures): kept on flash, so a fetch after a restart of
+// the car does not download and solve the player again (that is most of a cold start's wait)
+var YTCACHE = '/var/opt/ytp-cache';
+function ensureCache(uid, gid) {
+  try { fs.mkdirSync(YTCACHE, 448); } catch (e) { /* exists */ }
+  try { fs.chownSync(YTCACHE, uid, gid); fs.chmodSync(YTCACHE, 448); return true; } catch (e) { return false; }
+}
+// at start: find the tools, make the CA list and read yt-dlp once, so the first song does not wait for all that
+setTimeout(function () {
+  try { if (!tools || !tools.python || !tools.ytdlp) tools = findTools(); ensureCa(); if (tools.ytdlp) fs.readFileSync(tools.ytdlp); } catch (e) { /* */ }
+}, 3000);
+
 function setFetch(o) { fetch = o; }
 
 // Prefetch: while a song plays, the app names the next one in its queue (yt-prefetch.json); we download it
@@ -292,29 +319,18 @@ function startFetch(req, uid, gid, isPre) {
     fs.writeFileSync('/run/ytp-player/fetch.py', WRAP, { mode: 420 });
   } catch (e) { f.state = 'eroare'; f.error = 'pregatire: ' + e.message; return; }
   // best AAC first (the BMW player plays M4A from USB), then any best audio
-  var args;
+  var args, cacheArg = ensureCache(uid, gid) ? ['--cache-dir', YTCACHE] : ['--no-cache-dir'];
+  f.started = Date.now();
   if (req.op === 'search') {
     f.results = [];
-    args = ['/run/ytp-player/fetch.py', tools.ytdlp, '--no-cache-dir', '--flat-playlist', '--print', 'YTR %(.{id,title,channel,duration})j', req.q];
+    args = ['/run/ytp-player/fetch.py', tools.ytdlp].concat(cacheArg, ['--flat-playlist', '--print', 'YTR %(.{id,title,channel,duration})j', req.q]);
   } else {
-    args = ['/run/ytp-player/fetch.py', tools.ytdlp, '--no-playlist', '--no-progress', '--no-cache-dir', '-f', '140/bestaudio[ext=m4a]/bestaudio',
-      '-o', DL + '/%(id)s.%(ext)s', '--print', 'after_move:YTP %(.{filepath,title,acodec,abr,asr,ext,channel,duration,id})j', '--no-simulate'];
+    args = ['/run/ytp-player/fetch.py', tools.ytdlp].concat(cacheArg, ['--no-playlist', '--no-progress', '-f', '140/bestaudio[ext=m4a]/bestaudio',
+      '-o', DL + '/%(id)s.%(ext)s', '--print', 'after_move:YTP %(.{filepath,title,acodec,abr,asr,ext,channel,duration,id})j', '--no-simulate']);
   }
   if (tools.node) args.push('--js-runtimes', 'node:' + tools.node);
   if (req.op !== 'search') args.push(req.q);
-  // CA certificates for Python's TLS (mgu-python has none of its own): Mozilla's list from node 22, else the unit's
-  var ca = '/run/ytp-player/ca.pem';
-  try {
-    if (!fs.existsSync(ca) || fs.statSync(ca).size < 50000) {
-      var pem = '';
-      if (tools.node) pem = sh(tools.node + " -e \"process.stdout.write(require('tls').rootCertificates.join('\\n'))\"");
-      if (pem.length < 50000) ['/etc/ssl/certs/ca-certificates.crt', '/etc/ssl/cert.pem', '/etc/pki/tls/certs/ca-bundle.crt', '/usr/lib/ssl/cert.pem'].some(function (p) {
-        try { var d = fs.readFileSync(p, 'utf8'); if (d.length > 50000) { pem = d; return true; } } catch (e) { /* */ } return false;
-      });
-      if (pem.length > 50000) fs.writeFileSync(ca, pem + '\n', { mode: 420 });
-    }
-    f.ca = fs.existsSync(ca) ? fs.statSync(ca).size + ' B' : 'lipsa';
-  } catch (e) { f.ca = 'eroare ' + e.message; }
+  var ca = ensureCa(); f.ca = fs.existsSync(ca) ? fs.statSync(ca).size + ' B' : 'lipsa';
   f.state = 'descarc';
   f.cmd = args.slice(1).join(' ').slice(0, 500);
   var env = { HOME: DL, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', PYTHONIOENCODING: 'utf-8', SSL_CERT_FILE: ca, REQUESTS_CA_BUNDLE: ca };
@@ -346,7 +362,7 @@ function startFetch(req, uid, gid, isPre) {
       if (kid !== child) return;
       child = null; fgDoneAt = Date.now();
     }
-    if (f.op === 'search') { f.state = f.results.length ? 'gata' : 'eroare'; if (!f.results.length) f.error = 'niciun rezultat (cod ' + code + ')'; return; }
+    if (f.op === 'search') { f.secs = Math.round((Date.now() - f.started) / 100) / 10; f.state = f.results.length ? 'gata' : 'eroare'; if (!f.results.length) f.error = 'niciun rezultat (cod ' + code + ')'; return; }
     if (f.file && fs.existsSync(f.file)) {
       if (/\.(m4a|mp4)$/.test(f.file)) {
         try {
@@ -358,6 +374,7 @@ function startFetch(req, uid, gid, isPre) {
       try { fs.chmodSync(f.file, 420); f.size = fs.statSync(f.file).size; } catch (e) { /* */ }
       f.state = 'gata';
     } else { f.state = 'eroare'; f.error = 'yt-dlp a iesit cu ' + code; }
+    f.secs = Math.round((Date.now() - f.started) / 100) / 10;
     if (isPre) {
       if (me && me.adopt) {
         // the app asked for it meanwhile: hand it over
@@ -533,6 +550,6 @@ setInterval(function () {
 }, 250);
 
 setInterval(function () {
-  status({ version: '0.11.0', prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.11.1', prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });
