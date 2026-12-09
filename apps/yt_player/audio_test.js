@@ -239,10 +239,16 @@ function create(ctx) {
 
   // pause / play through the player's button event (its arguments come from the catalog)
   function button(action) {
-    var a = catalog.buttonEvent(action);
-    if (!a) { add(action + ': nu stiu butonul (vezi diagnosticul)'); return Promise.resolve(null); }
-    return getProxy().then(function (p) { return ctx.signals.call(p, 'sendButtonEvent', a, 4000); })
-      .then(function (r) { add(action + ': ' + short(r, 80)); return r; })
+    var down = catalog.buttonEvent(action, 'press'), up = catalog.buttonEvent(action, 'release');
+    if (!up) { add(action + ': nu stiu butonul (vezi diagnosticul)'); return Promise.resolve(null); }
+    var before = state;
+    return getProxy().then(function (p) {
+      var first = down && JSON.stringify(down) !== JSON.stringify(up)
+        ? ctx.signals.call(p, 'sendButtonEvent', down, 4000).then(function (r) { add(action + ' apasat: ' + short(r, 60)); })
+        : Promise.resolve();
+      return first.then(function () { return wait(120); }).then(function () { return ctx.signals.call(p, 'sendButtonEvent', up, 4000); });
+    }).then(function (r) { add(action + ' eliberat: ' + short(r, 60)); return wait(1500); })
+      .then(function () { add(action + ': stare ' + before + ' -> ' + state); return state; })
       .catch(function (e) { add(action + ' eroare: ' + (e && e.message || e)); return null; });
   }
 

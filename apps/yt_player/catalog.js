@@ -100,7 +100,7 @@ function playlistItem(pos, id, title, artist) {
 }
 
 /** sendButtonEvent arguments for a wanted action ('PAUSE', 'PLAY', 'NEXT', 'PREV'), or null if unknown. */
-function buttonEvent(action) {
+function buttonEvent(action, phase) {
   var m = method(MP, 'sendButtonEvent');
   if (!m) { notes.push('sendButtonEvent lipseste din catalog'); return null; }
   var want = { PAUSE: ['PAUSE', 'PLAY_PAUSE', 'PLAYPAUSE', 'TOGGLE_PLAY_PAUSE'], PLAY: ['PLAY', 'PLAY_PAUSE', 'PLAYPAUSE', 'TOGGLE_PLAY_PAUSE', 'RESUME'],
@@ -111,7 +111,13 @@ function buttonEvent(action) {
     if (en.length) {
       var isState = /STATE|PRESS|ACTION|EVENT_?TYPE/i.test(inp.name) || /State|Press|Action/.test(r);
       var pick;
-      if (isState) pick = en.filter(function (e) { return /SHORT|RELEASE|PRESSED|CLICK/.test(e); })[0] || en[0];
+      if (isState) {
+        // a real key: PRESS, then RELEASE (some players act only on the pair)
+        if (phase === 'press') pick = en.filter(function (e) { return /^(PRESS|PRESSED|DOWN|PUSH|KEY_DOWN|SHORT_PRESS)$/.test(e); })[0] || en.filter(function (e) { return /PRESS/.test(e) && !/RELEASE|LONG/.test(e); })[0];
+        else pick = en.filter(function (e) { return /RELEASE|^UP$|KEY_UP/.test(e); })[0];
+        pick = pick || en[0];
+        if (notes.length < 12 && phase === 'press') notes.push('actiuni buton: ' + en.join(' '));
+      }
       else {
         want.some(function (w) { if (en.indexOf(w) >= 0) { pick = w; return true; } return false; });
         if (pick) found = true;
@@ -120,7 +126,7 @@ function buttonEvent(action) {
       args[inp.name] = pick || en[0];
     } else args[inp.name] = defaults(r);
   });
-  if (notes.length < 8) notes.push('sendButtonEvent(' + action + '): ' + short(args));
+  if (notes.length < 10) notes.push('sendButtonEvent(' + action + ',' + (phase || '') + '): ' + short(args));
   return found ? args : null;
 }
 
