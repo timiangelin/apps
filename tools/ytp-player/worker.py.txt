@@ -83,6 +83,41 @@ def vid_of(q):
     return m.group(1) if m else None
 
 
+
+import re as _re
+_NOISE = _re.compile(r'\s*[\(\[\{][^\)\]\}]*(official|oficial|video|videoclip|audio|lyric|visualizer|\bhd\b|4k|clip)[^\)\]\}]*[\)\]\}]', _re.I)
+
+
+def clean_title(title, channel):
+    """'Artist - Song (Official Video) | Label' -> ('Song', 'Artist'): short enough for the cluster."""
+    t = str(title or '')
+    t = _re.sub(r'\s+\|\s.*$', '', t)
+    t = _NOISE.sub('', t).strip()
+    t = _re.sub(r'\s*(official\s+(music\s+)?video|video\s*clip\s+oficial|videoclip\s+oficial|video\s+oficial)\s*$', '', t, flags=_re.I).strip()
+    artist = str(channel or '').strip()
+    for sep in (' - ', ' \u2013 ', ' \u2014 '):
+        if sep in t:
+            a, b = t.split(sep, 1)
+            if a.strip() and b.strip():
+                artist, t = a.strip(), b.strip()
+                break
+    artist = _re.sub(r'\s*(-\s*topic|vevo)$', '', artist, flags=_re.I).strip() or str(channel or '')
+    return (t or str(title or '')), artist
+
+
+def cover_of(ydl, vid):
+    """YouTube's thumbnail (320x180 JPEG) for the m4a's cover art; None if it cannot be had."""
+    for name in ('mqdefault.jpg', 'hqdefault.jpg'):
+        try:
+            r = ydl.urlopen('https://i.ytimg.com/vi/%s/%s' % (vid, name))
+            data = r.read(600000)
+            if data[:2] == b'\xff\xd8':
+                return data
+        except Exception:  # noqa: BLE001
+            pass
+    return None
+
+
 def do_search(j):
     with yt_dlp.YoutubeDL(params(j['job'], flat=True)) as ydl:
         info = ydl.extract_info(j['q'], download=False)
@@ -135,6 +170,7 @@ def do_play(j):
             info = ydl.process_ie_result(copy.deepcopy(ent[1]), download=True)
         else:
             info = ydl.extract_info(q, download=True)
+        cover = cover_of(ydl, info.get('id') or vid) if info and not CANCEL.is_set() else None
     if CANCEL.is_set():
         raise Cancel()
     rd = (info.get('requested_downloads') or [{}])[0] if info else {}
@@ -142,18 +178,20 @@ def do_play(j):
     if not path or not os.path.exists(path):
         raise RuntimeError('niciun fisier dupa descarcare')
     tag = ''
+    song, artist = clean_title(info.get('title'), info.get('channel') or info.get('uploader'))
     if path.endswith('.m4a') or path.endswith('.mp4'):
         try:
             import io, contextlib
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                TAGMOD['main'](path, str(info.get('title') or '')[:200], str(info.get('channel') or info.get('uploader') or '')[:120])
-            tag = buf.getvalue().strip() or 'ok'
+                TAGMOD['main'](path, song[:200], artist[:120], cover)
+            tag = (buf.getvalue().strip() or 'ok') + (' + coperta %d B' % len(cover) if cover else ' (fara coperta)')
         except BaseException as e:  # noqa: BLE001 - untagged still plays
             tag = 'eroare ' + repr(e)[:200]
     emit(ev='done', job=j['job'], filepath=path, title=info.get('title'), acodec=rd.get('acodec') or info.get('acodec'),
          abr=rd.get('abr') or info.get('abr'), asr=rd.get('asr') or info.get('asr'), ext=rd.get('ext') or info.get('ext'),
-         channel=info.get('channel') or info.get('uploader'), duration=info.get('duration'), id=info.get('id'), tag=tag)
+         channel=info.get('channel') or info.get('uploader'), duration=info.get('duration'), id=info.get('id'), tag=tag,
+         song=song, artist=artist)
 
 
 def run():

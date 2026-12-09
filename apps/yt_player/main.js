@@ -234,7 +234,8 @@ mgu.run({
         ytLine = (f.acodec || '?') + ' ' + (f.abr ? Math.round(f.abr) + ' kbps' : '') + ' ' + (f.asr ? f.asr + ' Hz' : '') + (f.prefetched ? '   ·   descarcata in avans' : (f.secs ? '   ·   descarcata in ' + f.secs + ' s' : ''));
         if (ytPlayed !== ytReq) {
           ytPlayed = ytReq; skipRun = 0; botRetry = 0;
-          var meta = { id: f.id || (now && now.id), title: f.title || (now && now.title), artist: f.channel || (now && now.channel) };
+          // the car's player and the cluster get the short song name and the artist (ytp-player 0.15.0+), the screen keeps the full title
+          var meta = { id: f.id || (now && now.id), title: f.song || f.title || (now && now.title), artist: f.artist || f.channel || (now && now.channel) };
           var shown = { title: ytUi.clean(meta.title), channel: ytUi.clean(meta.artist) };
           if (!now) now = { id: meta.id, title: shown.title, channel: shown.channel };
           wasPlaying = false; playedMs = 0; playStart = Date.now();
@@ -398,7 +399,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.19.1', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.20.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
