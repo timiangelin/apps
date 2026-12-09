@@ -77,7 +77,7 @@ URGENT = [0]   # searches and plays waiting (a part being fetched gives way to t
 
 def put(prio, j):
     _seq[0] += 1
-    if j.get('op') not in ('info', 'parts'):
+    if j.get('op') not in ('info', 'parts', 'grow'):
         URGENT[0] += 1
     JOBS.put((prio, _seq[0], j))
 
@@ -410,6 +410,89 @@ def do_parts(j):
         put(3, {'op': 'parts', 'job': 0, 'ctx': c, 'k': k + 1})
 
 
+
+
+GROW_FIRST_S = 40    # the quick start: this much before the song starts
+
+
+def start_grow(ydl, j, pre):
+    """The first fragments now (done event, growing: true), the rest appended to the same file by grow jobs."""
+    vid = pre.get('id')
+    try:
+        rng = ranger(ydl, pre['url'], pre.get('http_headers'))
+        ftyp, moov, refs, ts = parse_head(rng)
+    except Exception as e:  # noqa: BLE001 - not fragmented: whole
+        emit(ev='log', job=j['job'], line='[ytp] pornire rapida nu merge aici (%s): descarc tot' % (str(e)[:120]))
+        return False
+    total = sum(r[2] for r in refs) / float(ts)
+    first, ticks = 0, 0
+    while first < len(refs) and (ticks < GROW_FIRST_S * ts or first == 0):
+        ticks += refs[first][2]
+        first += 1
+    song, artist = clean_title(pre.get('title'), pre.get('channel') or pre.get('uploader'))
+    cover = cover_of(ydl, vid)
+    path = '%s/%s.m4a' % (j['dir'], vid)
+    tmp = path + '.part'
+    with open(tmp, 'wb') as f:
+        f.write(ftyp + moov_for(moov, total))
+    try:
+        import io, contextlib
+        with contextlib.redirect_stdout(io.StringIO()):
+            TAGMOD['main'](tmp, song[:200], artist[:120], cover)
+    except BaseException:  # noqa: BLE001
+        pass
+    data = rng(refs[0][0], refs[first - 1][0] + refs[first - 1][1] - 1)
+    with open(tmp, 'ab') as f:
+        f.write(data)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+    STOP_PARTS['keep'] = vid
+    emit(ev='done', job=j['job'], filepath=path, title=pre.get('title'), acodec=pre.get('acodec'), abr=pre.get('abr'),
+         asr=pre.get('asr'), ext='m4a', channel=pre.get('channel') or pre.get('uploader'), duration=pre.get('duration'),
+         id=vid, tag='rapid' + (' + coperta' if cover else ''), song=song, artist=artist, growing=True,
+         have=round(ticks / float(ts), 1))
+    if first < len(refs):
+        put(3, {'op': 'grow', 'job': 0, 'ctx': {'vid': vid, 'path': path, 'refs': refs, 'url': pre['url'], 'headers': pre.get('http_headers')}, 'k': first})
+    else:
+        emit(ev='grown', vid=vid)
+    return True
+
+
+def do_grow(j):
+    """Appends whole fragments only (a reader never meets half a fragment), 2 MiB per request."""
+    c, k = j['ctx'], j['k']
+    refs = c['refs']
+    if STOP_PARTS['keep'] != c['vid'] or not os.path.exists(c['path']):
+        return
+    try:
+        with yt_dlp.YoutubeDL(params(0)) as ydl:
+            rng = ranger(ydl, c['url'], c['headers'])
+            while k < len(refs):
+                if STOP_PARTS['keep'] != c['vid']:
+                    return
+                if URGENT[0] > 0:
+                    put(3, {'op': 'grow', 'job': 0, 'ctx': c, 'k': k})   # a song was asked: after it
+                    return
+                n, size = k, 0
+                while n < len(refs) and (size == 0 or size + refs[n][1] <= 2 * 1024 * 1024):
+                    size += refs[n][1]
+                    n += 1
+                data = rng(refs[k][0], refs[n - 1][0] + refs[n - 1][1] - 1)
+                if STOP_PARTS['keep'] != c['vid'] or not os.path.exists(c['path']):
+                    return
+                with open(c['path'], 'ab') as f:
+                    f.write(data)
+                k = n
+    except Exception as e:  # noqa: BLE001
+        j['tries'] = j.get('tries', 0) + 1
+        emit(ev='growfail', vid=c['vid'], k=k, error=str(e)[:200], tries=j['tries'])
+        if j['tries'] < 6 and STOP_PARTS['keep'] == c['vid']:
+            time.sleep(min(20, 2 * j['tries']))
+            put(3, {'op': 'grow', 'job': 0, 'ctx': c, 'k': k, 'tries': j['tries']})
+        return
+    emit(ev='grown', vid=c['vid'])
+
+
 def do_play(j):
     q = j['q']
     vid = vid_of(q)
@@ -435,6 +518,10 @@ def do_play(j):
             pre = ydl.extract_info(q, download=False)
         if CANCEL.is_set():
             raise Cancel()
+        # quick start (the app's switch): the first seconds now, the rest added to the same file while it plays
+        if pre and j.get('fast') and pre.get('url') and not j.get('whole'):
+            if start_grow(ydl, j, pre):
+                return
         # a long mix: in parts, the first one short (it plays while the rest comes)
         if pre and (pre.get('duration') or 0) >= PART_MIN_CLIP_S and pre.get('url') and not j.get('whole'):
             if start_parts(ydl, j, pre):
@@ -473,6 +560,9 @@ def run():
             continue
         if j['op'] == 'parts':
             do_parts(j)
+            continue
+        if j['op'] == 'grow':
+            do_grow(j)
             continue
         URGENT[0] -= 1
         CANCEL.clear()

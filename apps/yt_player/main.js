@@ -26,6 +26,7 @@ var YT_VIDEO_ID = 2;
 var THUMB_ID = 3, THUMB_W = 320, THUMB_H = 180;
 var CTRL = { prev: 860, play: 1070, next: 1280, y: 400 };
 var PHONE_BTN = { x: 60, y: 430, w: 250, h: 62 };
+var FAST_BTN = { x: 330, y: 430, w: 230, h: 62 };
 // media player only: no video download, no picture (set true to bring the video back)
 var VIDEO_ON = false;
 rec.setVideo(YT_VIDEO_ID, '/dev/shm/mgu-video-ridetube');
@@ -173,10 +174,15 @@ mgu.run({
 
     // YouTube: ytp-player runs yt-dlp (search, or fetch the audio into the media engine's tmpfs); we play it
     var ytReq = 0, ytOp = '', ytPlayed = 0, playingId = '', botRetry = 0, ytLine = '', ytLast = 0, ytSkipped = 0, skipRun = 0;
+    var stopAt = 0, lastRecover = 0;
     var results = [], queue = [], qi = -1, now = null, endedAt = 0, wasPlaying = false, playStart = 0, playedMs = 0, lastTick = 0, viewAt = 0;
+    // settings kept in the app's data folder: fast = quick start (the first seconds, the rest while it plays)
+    var settingsYT = { fast: false };
+    try { settingsYT = Object.assign(settingsYT, JSON.parse(fs.readFileSync(path.join(ctx.dataDir, 'yt-settings.json'), 'utf8'))); } catch (e) { /* defaults */ }
+    function saveSettings() { try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-settings.json'), JSON.stringify(settingsYT)); } catch (e) { /* */ } }
     function request(op, q) {
       ytReq = Date.now(); ytOp = op;
-      try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-request.json'), JSON.stringify({ op: op, q: q, t: ytReq, keep: op === 'search' && now ? now.id : '' })); ytLine = op === 'search' ? 'Caut "' + q + '"...' : 'Descarc...'; }
+      try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-request.json'), JSON.stringify({ op: op, q: q, t: ytReq, fast: op === 'play' && !!settingsYT.fast, keep: op === 'search' && now ? now.id : '' })); ytLine = op === 'search' ? 'Caut "' + q + '"...' : 'Descarc...'; }
       catch (e) { ytLine = 'nu pot scrie cererea: ' + e.message; }
     }
     // fromResults: a tap in the list makes that list the queue; otherwise next/auto-next stay in the queue
@@ -200,6 +206,10 @@ mgu.run({
         if (i >= 0) { viewAt = Date.now(); playIndex(i, true); }
       }
       else if (view === 'phone') { view = 'player'; viewAt = Date.now(); }
+      else if (view === 'player' && !VIDEO_ON && x >= FAST_BTN.x && x <= FAST_BTN.x + FAST_BTN.w && y >= FAST_BTN.y && y <= FAST_BTN.y + FAST_BTN.h) {
+        settingsYT.fast = !settingsYT.fast; saveSettings(); viewAt = Date.now();
+        audio.log('pornire rapida: ' + (settingsYT.fast ? 'DA' : 'NU'));
+      }
       else if (view === 'player' && !VIDEO_ON && x >= PHONE_BTN.x && x <= PHONE_BTN.x + PHONE_BTN.w && y >= PHONE_BTN.y && y <= PHONE_BTN.y + PHONE_BTN.h) {
         view = 'phone'; viewAt = Date.now(); remoteSwitch(true);
       }
@@ -239,7 +249,7 @@ mgu.run({
       }
       else if (f.state === 'gata' && f.op === 'search') { ytLine = f.results.length + ' rezultate'; if (!results.length) results = f.results.map(function (r) { return { id: r.id, title: ytUi.clean(r.title), channel: ytUi.clean(r.channel), duration: r.duration }; }); }
       else if (f.state === 'gata') {
-        ytLine = (f.acodec || '?') + ' ' + (f.abr ? Math.round(f.abr) + ' kbps' : '') + ' ' + (f.asr ? f.asr + ' Hz' : '') + (f.prefetched ? '   ·   descarcata in avans' : (f.secs ? '   ·   descarcata in ' + f.secs + ' s' : '')) + (f.parts > 1 ? '   ·   mix: partea ' + (f.part || 1) + ' / ' + f.parts : '');
+        ytLine = (f.acodec || '?') + ' ' + (f.abr ? Math.round(f.abr) + ' kbps' : '') + ' ' + (f.asr ? f.asr + ' Hz' : '') + (f.prefetched ? '   ·   descarcata in avans' : (f.secs ? '   ·   descarcata in ' + f.secs + ' s' : '')) + (f.parts > 1 ? '   ·   mix: partea ' + (f.part || 1) + ' / ' + f.parts : '') + (f.growing ? '   ·   pornire rapida (' + (f.secs || '?') + ' s)' + (f.grown ? ', descarcata toata' : ', se descarca restul...') : '');
         if (ytPlayed !== ytReq) {
           ytPlayed = ytReq; skipRun = 0; botRetry = 0;
           // the car's player and the cluster get the short song name and the artist (ytp-player 0.15.0+), the screen keeps the full title
@@ -248,6 +258,7 @@ mgu.run({
           if (!now) now = { id: meta.id, title: shown.title, channel: shown.channel };
           wasPlaying = false; playedMs = 0; playStart = Date.now();
           // a long mix in parts (ytp-player 0.16.0+): which part plays, and their lengths
+          if (now) { now.fastFile = !!f.growing; now.growing = !!f.growing && !f.grown; now.recovers = 0; }
           if (f.parts > 1 && now && now.id === meta.id) { now.parts = f.parts; now.part = f.part || 1; now.partSecs = f.partSecs || []; }
           else if (now) { now.parts = 0; now.part = 0; }
           // while more parts follow, the car's player gets no next songs (it would move on to them by itself)
@@ -272,6 +283,18 @@ mgu.run({
       if (playing) wasPlaying = true;
       var busy = ytReq && ytPlayed !== ytReq;              // a fetch in flight
       if (busy || t - playStart < 15000) return;
+      // quick start: if the car's player stopped before the end (it may have read the file while it was still
+      // growing), play it again from where it was; logged, so we learn how the player takes a growing file
+      if (/STATE_STOP/.test(st)) { if (!stopAt) stopAt = t; } else stopAt = 0;
+      if (now && now.fastFile && wasPlaying && stopAt && t - stopAt > 1500 && !audio.isMuted() && t - lastRecover > 4000 && (now.recovers || 0) < 20) {
+        var dur0 = ((+now.duration) || 0) * 1000;
+        if (dur0 && playedMs < dur0 - 10000) {
+          lastRecover = t; now.recovers = (now.recovers || 0) + 1;
+          audio.log('rapid: playerul s-a oprit la ' + Math.round(playedMs / 1000) + ' s din ' + Math.round(dur0 / 1000) + (now.growing ? ' (fisierul inca se scrie)' : '') + ': reiau (' + now.recovers + ')');
+          audio.button('PLAY');
+          return;
+        }
+      }
       var inParts = now && now.parts && now.part;
       var dur = inParts ? (+now.partSecs[now.part - 1] || 0) : ((now && +now.duration) || 0);
       var nearEnd = dur ? playedMs >= (dur - 8) * 1000 : playedMs >= 60000;
@@ -349,7 +372,10 @@ mgu.run({
       c.roundRect(PHONE_BTN.x + 24, PHONE_BTN.y + 13, 22, 36, 5, '#ffffff');
       c.roundRect(PHONE_BTN.x + 27, PHONE_BTN.y + 17, 16, 24, 2, ron ? '#1f8b4c' : '#3a3f58');
       c.text('TELEFON', PHONE_BTN.x + 60, PHONE_BTN.y + 42, 28, '#ffffff', { literal: true });
-      if (!playerStatus()) c.text('Componenta YT Player video nu ruleaza (Store > Outils)', px + 280, 470, 20, '#f39c12', { literal: true });
+      // quick start switch (test)
+      c.roundRect(FAST_BTN.x, FAST_BTN.y, FAST_BTN.w, FAST_BTN.h, FAST_BTN.h / 2, settingsYT.fast ? '#1f8b4c' : '#ffffff1f');
+      c.text('RAPID: ' + (settingsYT.fast ? 'DA' : 'NU'), FAST_BTN.x + FAST_BTN.w / 2, FAST_BTN.y + 42, 28, '#ffffff', { literal: true, align: 'center' });
+      if (!playerStatus()) c.text('Componenta YT Player video nu ruleaza (Store > Outils)', px, 512, 18, '#f39c12', { literal: true });
     }
 
     var last = null;
@@ -416,7 +442,9 @@ mgu.run({
       try {
         var d = car ? car.data() : {};
         var ok = !(parked ? parked.moving() : true) && d.stage === 'P';
-        ytLast = Date.now(); if (ytReq) ytWatch(playerStatus()); autoNext();
+        var pst = playerStatus();
+        if (now && now.growing && pst && pst.fetch && pst.fetch.id === now.id && pst.fetch.grown) { now.growing = false; audio.log('rapid: piesa descarcata toata'); }
+        ytLast = Date.now(); if (ytReq) ytWatch(pst); autoNext();
         if (VIDEO_ON) {   // (the car's flash: written only while the video is on)
           var vid = now && playingId && now.id === playingId;
           fs.writeFileSync(path.join(ctx.dataDir, 'yt-video.json'), JSON.stringify(vid ? {
@@ -481,7 +509,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.23.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.24.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
