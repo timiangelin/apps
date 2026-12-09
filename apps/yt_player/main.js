@@ -53,6 +53,12 @@ mgu.run({
       // the live log first (newest at the top), the catalog / RideTube details after it
       var live = ['## AUDIO LIVE (cele mai noi sus)'];
       if (audio) { var al2 = audio.lines(); live = live.concat(al2.slice(0, 4)); al2.slice(4).reverse().forEach(function (x) { live = live.concat(wrap(x, 105)); }); }
+      // video decoder survey (ytp-probe section VIDEO)
+      try {
+        var pv = fs.readFileSync('/run/ytp-probe/status.txt', 'utf8').split('\n'), inVid = false;
+        live.push('## VIDEO (decodor)');
+        pv.forEach(function (x) { if (/^## VIDEO/.test(x)) inVid = true; else if (/^## /.test(x)) inVid = false; else if (inVid) live = live.concat(wrap(x.trim(), 105)); });
+      } catch (e) { /* */ }
       live.push('## VOLAN (interfete din masina)');
       // steering wheel: catalog interfaces with keys / buttons (from the ytp-probe report, section VOLAN)
       try {
@@ -256,7 +262,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.15.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.15.1', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {

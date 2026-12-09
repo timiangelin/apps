@@ -39,6 +39,32 @@ fs.readdirSync(rt).filter(function (f) { return /\.js$/.test(f); }).forEach(func
 });
 PFJS
   fi
+  echo "## VIDEO: ce decodor avem"
+  if [ -d "$RT" ]; then
+    echo "  ridetube: $(ls -la $RT 2>&1 | awk 'NR>1{print $1, $5, $9}' | tr '\n' ';' | cut -c1-700)"
+    for b in $(ls $RT 2>/dev/null); do
+      case "$b" in *.js|*.json|*.pyz|*.md|*.txt) continue;; esac
+      [ -f "$RT/$b" ] || continue
+      echo "  bin $b: $(head -c 4 $RT/$b | od -An -c | tr -d ' \n') $(ls -la $RT/$b | awk '{print $5}')"
+    done
+    RT="$RT" node - 2>&1 <<'VDJS' | awk 'NR<=24'
+"use strict";
+var fs = require("fs"), path = require("path"), rt = process.env.RT;
+fs.readdirSync(rt).filter(function (f) { return /\.js$/.test(f); }).forEach(function (f) {
+  var t; try { t = fs.readFileSync(path.join(rt, f), "utf8"); } catch (e) { return; }
+  [/ytdec/g, /mgu-video-/g, /spawn\(/g].forEach(function (re) {
+    var m, n = 0;
+    while ((m = re.exec(t)) && n < 3) { n++; console.log("  [" + f + " " + re.source + "] " + t.slice(Math.max(0, m.index - 200), m.index + 400).replace(/\s+/g, " ")); }
+  });
+});
+VDJS
+  fi
+  echo "  ffmpeg: $(command -v ffmpeg 2>/dev/null) $(find / -xdev -maxdepth 6 -name ffmpeg -type f 2>/dev/null | awk 'NR<=3' | tr '\n' ' ')"
+  echo "  libavcodec: $(find / -xdev -maxdepth 5 -name 'libavcodec.so*' 2>/dev/null | awk 'NR<=4' | tr '\n' ' ')"
+  echo "  libva: $(find / -xdev -maxdepth 5 -name 'libva.so*' 2>/dev/null | awk 'NR<=2' | tr '\n' ' ') drivers: $(ls /usr/lib/dri 2>/dev/null | tr '\n' ' ' | cut -c1-200)"
+  PY=$(ls /var/opt/mgu-python/versions/*/bin/python3 2>/dev/null | awk 'NR==1')
+  [ -n "$PY" ] && echo "  python av/numpy: $($PY -c 'import importlib.util as u;print([m for m in (\"av\",\"numpy\",\"cv2\") if u.find_spec(m)])' 2>&1 | cut -c1-200)"
+  echo "  gst: $(command -v gst-launch-1.0 2>/dev/null) $(ls /usr/lib/gstreamer-1.0 2>/dev/null | grep -i -E 'libav|vaapi|isomp4|matroska|vpx|h264' | tr '\n' ' ' | cut -c1-300)"
   echo "## VOLAN: interfete cu butoane / taste (catalog)"
   node - 2>&1 <<'KYJS' | awk 'NR<=70'
 "use strict";
