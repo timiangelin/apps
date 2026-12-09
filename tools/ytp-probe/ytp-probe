@@ -80,6 +80,10 @@ var fs = require("fs"), path = require("path"), rt = process.env.RT;
 fs.readdirSync(rt).filter(function (f) { return /\.js$/.test(f); }).forEach(function (f) {
   var t; try { t = fs.readFileSync(path.join(rt, f), "utf8"); } catch (e) { return; }
   (t.match(/\b(SOURCE_ID|SINK_ID|SOURCE_NAME|SINK_NAME)\s*=\s*[^;,\n]{1,60}/g) || []).slice(0, 6).forEach(function (c) { console.log("  RT_CONST " + c.replace(/\s+/g, " ")); });
+  ["buttonEventForward", "mmpRequestFocus", "uopRestriction"].forEach(function (k) {
+    var j = t.indexOf(k), n = 0;
+    while (j >= 0 && n < 2) { console.log("  [" + f + " " + k + "] " + t.slice(Math.max(0, j - 250), j + 350).replace(/\s+/g, " ")); j = t.indexOf(k, j + 600); n++; }
+  });
   var ii = t.search(/(const|let|var|function)\s+item\b\s*=?/);
   if (ii >= 0) console.log("  [" + f + " item] " + t.slice(ii, ii + 500).replace(/\s+/g, " "));
   var re = /callMethod\(\s*['"](playFile|createPlaylist|sendButtonEvent|setTime)['"]/g, m, n = 0, seen = {};
