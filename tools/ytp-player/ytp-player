@@ -343,6 +343,33 @@ setInterval(function () {
   } catch (e) { /* */ }
 }, 5000);
 
+
+// the song's picture for the app's screen: RideTube's thumb.js (node 22 + its JPEG decoder) gives YouTube's
+// thumbnail as 320x180 RGBA; kept in <media>/thumb/<id>.rgba (the last 12)
+var THUMBS = MEDIA + '/thumb';
+function fetchThumb(id, uid, gid) {
+  var RTD = '/var/opt/jap-ridetube-d/current';
+  if (!/^[A-Za-z0-9_-]{11}$/.test(id || '') || !tools || !tools.node || !fs.existsSync(RTD + '/thumb.js')) return;
+  var out = THUMBS + '/' + id + '.rgba';
+  if (fs.existsSync(out)) return;
+  try {
+    try { fs.mkdirSync(THUMBS, 493); } catch (e) { /* exists */ }
+    fs.chownSync(THUMBS, uid, gid); fs.chmodSync(THUMBS, 493);
+    var old = fs.readdirSync(THUMBS).map(function (x) { return { x: x, t: fs.statSync(THUMBS + '/' + x).mtimeMs }; }).sort(function (a, b) { return b.t - a.t; });
+    old.slice(11).forEach(function (o) { try { fs.unlinkSync(THUMBS + '/' + o.x); } catch (e) { /* */ } });
+  } catch (e) { return; }
+  var p; try { p = cp.spawn(tools.node, [RTD + '/thumb.js', id], { uid: uid, gid: gid, cwd: '/', env: {} }); } catch (e) { return; }
+  var parts = [], n = 0;
+  p.stdout.on('data', function (b) { n += b.length; if (n <= 230400) parts.push(b); });
+  p.stderr.on('data', function () { /* */ });
+  var timer = setTimeout(function () { try { p.kill('SIGKILL'); } catch (e) { /* */ } }, 15000);
+  p.on('close', function (code) {
+    clearTimeout(timer);
+    if (code !== 0 || n !== 230400) return;
+    try { fs.writeFileSync(out + '.tmp', Buffer.concat(parts), { mode: 420 }); fs.renameSync(out + '.tmp', out); } catch (e) { /* */ }
+  });
+}
+
 function setFetch(o) { fetch = o; }
 
 // Prefetch: while a song plays, the app names the next one in its queue (yt-prefetch.json); we download it
@@ -477,6 +504,7 @@ function startFetch(req, uid, gid, isPre) {
       try { fs.chmodSync(f.file, 420); f.size = fs.statSync(f.file).size; } catch (e) { /* */ }
       mark('etichete scrise, cod ' + code);
       f.state = 'gata';
+      fetchThumb(f.id || idOf(req.q), uid, gid);
     } else {
       // the fast client failed for a reason other than the clip itself: the default clients, at once
       var gone = /not available|unavailable|private|removed|copyright|confirm your age/i.test(f.log.join(' '));
@@ -665,6 +693,6 @@ setInterval(function () {
 }, 250);
 
 setInterval(function () {
-  status({ version: '0.13.0', prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.14.0', prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });

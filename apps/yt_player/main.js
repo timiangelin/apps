@@ -20,6 +20,9 @@ var VIDEO_ID = 1, VIDEO_PATH = '/dev/shm/mgu-video-ytplayer';
 rec.setVideo(VIDEO_ID, VIDEO_PATH);
 // the YouTube picture: RideTube's ytdec writes it here (ytp-player 0.9+ runs it)
 var YT_VIDEO_ID = 2;
+// the song's picture (YouTube's thumbnail, 320x180 RGBA from ytp-player 0.14.0+)
+var THUMB_ID = 3, THUMB_W = 320, THUMB_H = 180;
+var CTRL = { prev: 860, play: 1070, next: 1280, y: 400 };
 // media player only: no video download, no picture (set true to bring the video back)
 var VIDEO_ON = false;
 rec.setVideo(YT_VIDEO_ID, '/dev/shm/mgu-video-ridetube');
@@ -128,11 +131,12 @@ mgu.run({
       page = (page + 1) % pages();
     });
     ctx.ui.onClick('BTN_SEARCH', function () { page = 0; view = 'keys'; viewAt = Date.now(); });
-    ctx.ui.onClick('BTN_PAUSE', function () {
+    function togglePause() {
       var st = audio.state();
       var playing = /STATE_PLAY/.test(st) && !audio.isMuted();
       audio.button(playing ? 'PAUSE' : 'PLAY').then(function (r) { if (r === 'refetch' && qi >= 0) playIndex(qi); });
-    });
+    }
+    ctx.ui.onClick('BTN_PAUSE', togglePause);
     ctx.ui.onClick('BTN_SKIP', function () { playIndex(qi + 1); });
     // hard keys (console |<< >>|, steering wheel) from the car's control-elements services
     var keys = wheel.create(ctx, audio.log);
@@ -187,6 +191,18 @@ mgu.run({
       } else if (view === 'results') {
         var i = ui.tapResults(x, y);
         if (i >= 0) { viewAt = Date.now(); playIndex(i, true); }
+      }
+      else if (view === 'player' && !VIDEO_ON) {
+        // the three round buttons of the now-playing screen
+        var bx = [CTRL.prev, CTRL.play, CTRL.next];
+        for (var b = 0; b < 3; b++) {
+          if (Math.abs(x - bx[b]) <= 80 && Math.abs(y - CTRL.y) <= 80) {
+            viewAt = Date.now();
+            if (b === 1) togglePause();
+            else if (queue.length) playIndex(qi + (b === 0 ? -1 : 1));
+            break;
+          }
+        }
       }
     });
     function ytWatch(st) {
@@ -248,6 +264,68 @@ mgu.run({
       }
     }
 
+    // ---- now-playing screen (like a phone's): picture, title, time bar, three round buttons ----
+    var thumbFor = '', thumbTry = 0;
+    function loadThumb() {
+      var id = now && now.id;
+      if (!id || id === thumbFor || Date.now() - thumbTry < 1000) return;
+      thumbTry = Date.now();
+      try {
+        var b = fs.readFileSync('/run/ytp-media/thumb/' + id + '.rgba');
+        if (b.length === THUMB_W * THUMB_H * 4) { rec.setImage(THUMB_ID, THUMB_W, THUMB_H, b); thumbFor = id; }
+      } catch (e) { /* not yet */ }
+    }
+    function mmss(ms) { var t = Math.max(0, Math.round(ms / 1000)); return Math.floor(t / 60) + ':' + ('0' + (t % 60)).slice(-2); }
+    function triangle(c, x, y, w, h, dir, col) {   // dir 1: pointing right, -1: left
+      var tip = x + (dir > 0 ? w : 0), back = x + (dir > 0 ? 0 : w);
+      c.quad([[back, y], [tip, y + h / 2], [tip, y + h / 2], [back, y + h]], col);
+    }
+    function drawNowPlaying(c, d) {
+      loadThumb();
+      c.gradientRect(0, 0, W, H, [[0, '#3b1d33'], [0.55, '#1e2238'], [1, '#14303a']]);
+      // the picture, left
+      var px = 60, py = 60, pw = 480, ph = 270;
+      if (now && thumbFor === now.id) c.image(THUMB_ID, px, py, pw, ph);
+      else {
+        c.roundRect(px, py, pw, ph, 18, '#2a2f45');
+        c.text('YT', px + pw / 2, py + ph / 2 + 30, 96, '#e62117', { literal: true, align: 'center' });
+      }
+      // title and channel
+      var tx = 600, tw = 940;
+      if (now) {
+        c.text(fit(c, now.title, tw, 46), tx, 112, 46, '#ffffff', { literal: true });
+        c.text(fit(c, (now.channel || now.artist || ''), tw, 32), tx, 162, 32, '#d5d8e0', { literal: true });
+      } else {
+        c.text('Apasa "Cauta" si alege o melodie', tx, 125, 40, '#ffffff', { literal: true });
+      }
+      if (ytLine) c.text(fit(c, ytLine, tw, 22), tx, 205, 22, '#f5b041', { literal: true });
+      // time bar
+      var dur = ((now && +now.duration) || 0) * 1000, pos = Math.min(audio.position() || 0, dur || Infinity);
+      var bx = tx + 90, bw = tw - 200, by = 262;
+      c.text(mmss(pos), tx, by + 10, 28, '#ffffff', { literal: true });
+      c.text(dur ? '-' + mmss(dur - pos) : '--:--', tx + tw, by + 10, 28, '#ffffff', { literal: true, align: 'right' });
+      c.roundRect(bx, by - 5, bw, 10, 5, '#ffffff40');
+      if (dur) {
+        var fx = bx + bw * Math.max(0, Math.min(1, pos / dur));
+        c.roundRect(bx, by - 5, Math.max(10, fx - bx), 10, 5, '#ffffff');
+        c.circle(fx, by, 12, '#ffffff');
+      }
+      // buttons: previous, play / pause, next
+      var playing = /STATE_PLAY/.test(audio.state()) && !audio.isMuted();
+      var y = CTRL.y, col = '#ffffff';
+      c.circle(CTRL.prev, y, 58, '#ffffff1a');
+      triangle(c, CTRL.prev - 34, y - 22, 32, 44, -1, col); triangle(c, CTRL.prev - 2, y - 22, 32, 44, -1, col);
+      c.circle(CTRL.play, y, 70, '#ffffff');
+      if (playing) { c.roundRect(CTRL.play - 24, y - 30, 16, 60, 4, '#1e2238'); c.roundRect(CTRL.play + 8, y - 30, 16, 60, 4, '#1e2238'); }
+      else triangle(c, CTRL.play - 16, y - 32, 50, 64, 1, '#1e2238');
+      c.circle(CTRL.next, y, 58, '#ffffff1a');
+      triangle(c, CTRL.next - 30, y - 22, 32, 44, 1, col); triangle(c, CTRL.next + 2, y - 22, 32, 44, 1, col);
+      // small line: place in the list, gear
+      var spd = (typeof d.speed === 'number') ? Math.round(d.speed) + ' km/h' : '-- km/h';
+      c.text((qi >= 0 ? (qi + 1) + ' / ' + queue.length + '    ' : '') + spd + '    ' + (d.stage || ''), px, 400, 26, '#aab7c4', { literal: true });
+      if (!playerStatus()) c.text('Componenta YT Player video nu ruleaza (Store > Outils)', px, 450, 24, '#f39c12', { literal: true });
+    }
+
     var last = null;
     var ps = null;
 
@@ -277,6 +355,8 @@ mgu.run({
         ui.drawKeys(c, ytLine);
       } else if (page === 0 && view === 'results') {
         ui.drawResults(c, results, now && now.id, ytLine);
+      } else if (page === 0 && !VIDEO_ON) {
+        drawNowPlaying(c, d);
       } else if (page === 0) {
         c.text('YT Player', 60, 80, 52, '#ffffff', { literal: true });
         var color = VIDEO_ON ? (ok ? '#2ecc71' : '#f39c12') : '#2e86de';
@@ -312,7 +392,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.18.4', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.19.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
