@@ -14,6 +14,7 @@ var rec = require('./kit/record');
 var audioTest = require('./audio_test');
 var ytUi = require('./yt_ui');
 var wheel = require('./wheel');
+var volume = require('./volume');
 
 // the test picture of the ytp-player tool (mgu-render draws it; the software path draws a black box)
 var VIDEO_ID = 1, VIDEO_PATH = '/dev/shm/mgu-video-ytplayer';
@@ -124,6 +125,7 @@ mgu.run({
 
     var audio = audioTest.create(ctx);
     var ui = ytUi.create();
+    var vol = volume.create(ctx, function (t) { audio.log(t); });
     // view: 'player' (page 0), 'keys' (search keyboard), 'results'; page >= 1 = diagnostic
     var view = 'player';
     ctx.ui.onClick('BTN_NEXT', function () {          // Diagnostic: through the pages, then back to the player
@@ -399,7 +401,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.20.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.21.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
@@ -409,6 +411,8 @@ mgu.run({
           c.text(fit(c, sub ? s.slice(3) : head ? s.slice(2) : s, W - 120, LINE_SIZE), 60, TOP + i * LINE_H + LINE_SIZE, LINE_SIZE, col, { literal: true });
         });
       }
+      // the volume level over every page, for 2 s after it changes
+      volume.draw(c, W, vol.current());
       return ctx.ui.image('MAIN_GFX', c);
     });
   }
