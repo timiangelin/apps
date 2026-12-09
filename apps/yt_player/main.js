@@ -95,7 +95,8 @@ mgu.run({
     ctx.ui.onClick('BTN_SEARCH', function () { page = 0; view = 'keys'; viewAt = Date.now(); });
     ctx.ui.onClick('BTN_PAUSE', function () {
       var st = audio.state();
-      audio.button(/PLAY(?!ER)|STATE_PLAY/.test(st) && !/PAUSE|STOP/.test(st) ? 'PAUSE' : 'PLAY');
+      var playing = /STATE_PLAY/.test(st) && !audio.isMuted();
+      audio.button(playing ? 'PAUSE' : 'PLAY');
     });
     ctx.ui.onClick('BTN_SKIP', function () { playIndex(qi + 1); });
 
@@ -212,7 +213,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.11.4', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.12.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {

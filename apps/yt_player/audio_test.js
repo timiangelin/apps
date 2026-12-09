@@ -62,6 +62,7 @@ function waitAvailable(ctx, p, ms) {
 
 function create(ctx) {
   var px = null, am = null, lines = [], files = ['/dev/shm/ytp-test.mp3', '/dev/shm/ytp-test.flac'], next = 0, busy = false;
+  var muted = null;
   var state = '-', path = '-', err = '-', conns = [], connsTxt = '-', sources = [], sinks = [];
   function add(s) { lines.push(new Date().toISOString().slice(11, 19) + ' ' + s); if (lines.length > 30) lines.shift(); ctx.log.info('AUDIO ' + s); }
 
@@ -122,6 +123,7 @@ function create(ctx) {
       px = p;
       try { ctx.signals.on(p, 'playerState', function (v) { state = short(v); }, ctx.log); } catch (e) { add('playerState: ' + e.message); }
       try { ctx.signals.on(p, 'currentItemPath', function (v) { path = short(v); }, ctx.log); } catch (e) { /* */ }
+      try { ctx.signals.on(p, 'currentItemMetadata', function (v) { add('metadata player: ' + short(v, 300)); }, ctx.log); } catch (e) { /* */ }
       try { ctx.signals.on(p, 'playbackErrorEvent', function (v) { err = short(v); add('playbackError ' + err); }, ctx.log); } catch (e) { /* */ }
       try { ctx.signals.onAvailable(p, function (a) { add('player ' + (a ? 'disponibil' : 'INDISPONIBIL')); }); } catch (e) { /* */ }
       return p;
@@ -224,13 +226,14 @@ function create(ctx) {
   // a fetched YouTube file: connect, playlist (title / artist on the car's screens), then playFile
   function playPath(f, meta) {
     if (busy) return Promise.resolve('busy');
-    busy = true; err = '-';
+    busy = true; err = '-'; muted = null;
     var first = !sources.length && !sinks.length ? loadLists() : Promise.resolve();
     return first.then(connect).then(getProxy).then(function (p) {
       return playlist(p, meta).then(function () { return p; });
     }).then(function (p) {
       add('YouTube: ' + ((meta && meta.title) || f));
       return tryOne(p, f).then(function (res) {
+        if (res !== 'bad') playlist(p, meta);
         add(res === 'bad' ? 'YouTube: playerul nu poate reda fisierul (' + f.split('.').pop() + ')' : 'YouTube: ' + state);
         return res;
       });
@@ -238,24 +241,52 @@ function create(ctx) {
   }
 
   // pause / play through the player's button event (its arguments come from the catalog)
-  function button(action) {
+  // pause / play: 1) the player's button, 2) playback speed 0 / normal, 3) last resort: cut / restore the audio
+  // connection (the sound stops, the player keeps its place). Each step is checked on the player state.
+  function sendKey(p, action) {
     var down = catalog.buttonEvent(action, 'press'), up = catalog.buttonEvent(action, 'release');
-    if (!up) { add(action + ': nu stiu butonul (vezi diagnosticul)'); return Promise.resolve(null); }
-    var before = state;
-    return getProxy().then(function (p) {
-      var first = down && JSON.stringify(down) !== JSON.stringify(up)
-        ? ctx.signals.call(p, 'sendButtonEvent', down, 4000).then(function (r) { add(action + ' apasat: ' + short(r, 60)); })
-        : Promise.resolve();
-      return first.then(function () { return wait(120); }).then(function () { return ctx.signals.call(p, 'sendButtonEvent', up, 4000); });
-    }).then(function (r) { add(action + ' eliberat: ' + short(r, 60)); return wait(1500); })
-      .then(function () { add(action + ': stare ' + before + ' -> ' + state); return state; })
-      .catch(function (e) { add(action + ' eroare: ' + (e && e.message || e)); return null; });
+    if (!up) return Promise.resolve();
+    var first = down && JSON.stringify(down) !== JSON.stringify(up) ? ctx.signals.call(p, 'sendButtonEvent', down, 4000) : Promise.resolve();
+    return first.then(function () { return wait(120); }).then(function () { return ctx.signals.call(p, 'sendButtonEvent', up, 4000); })
+      .catch(function (e) { add(action + ' buton eroare: ' + (e && e.message || e)); });
   }
+  function changed(before) { return wait(1200).then(function () { return state !== before; }); }
+  function button(action) {
+    var pause = action === 'PAUSE', before = state;
+    if (!pause && muted) {
+      var mc = muted; muted = null;
+      return getAm().then(function (am) { return ctx.signals.call(am, 'connect', { sourceID: mc.src, sinkID: mc.sink }, 5000); })
+        .then(function (r) { add('PLAY: sunet reconectat ' + short(r, 60)); return 'play'; })
+        .catch(function (e) { add('PLAY reconectare eroare: ' + (e && e.message || e)); return null; });
+    }
+    return getProxy().then(function (p) {
+      return sendKey(p, action).then(function () { return changed(before); }).then(function (ok) {
+        if (ok) { add(action + ': buton OK (' + state + ')'); return 'button'; }
+        var sp = catalog.playbackSpeed(pause);
+        if (!sp) return null;
+        return ctx.signals.call(p, 'setPlaybackSpeed', sp, 4000).then(function (r) {
+          add(action + ': viteza ' + short(sp, 60) + ' -> ' + short(r, 60));
+          return changed(before);
+        }).then(function (ok2) { return ok2 ? 'speed' : null; }).catch(function (e) { add('viteza eroare: ' + (e && e.message || e)); return null; });
+      });
+    }).then(function (how) {
+      if (how || !pause) { if (!how) add(action + ': stare tot ' + state); return how; }
+      // last resort: cut the audio connection of our source
+      var c = conns.filter(function (x) { return x.sourceID === 1046 || /OAP/i.test(String(x.sourceName || '')); })[0] ||
+              conns.filter(function (x) { return x.sinkID === 1024; })[0];
+      if (!c) { add('PAUSE: nimic nu a mers si nu gasesc conexiunea'); return null; }
+      return getAm().then(function (am) { return ctx.signals.call(am, 'disconnect', { mainConnectionID: c.mainConnectionID }, 5000); })
+        .then(function (r) { muted = { src: c.sourceID, sink: c.sinkID }; add('PAUSE: sunet deconectat (conexiunea ' + c.mainConnectionID + ') ' + short(r, 60)); return 'mute'; })
+        .catch(function (e) { add('PAUSE deconectare eroare: ' + (e && e.message || e)); return null; });
+    });
+  }
+  function isMuted() { return !!muted; }
 
   return {
     play: play,
     playPath: playPath,
     button: button,
+    isMuted: isMuted,
     state: function () { return state; },
     catalogNotes: catalog.notes,
     lines: function () {

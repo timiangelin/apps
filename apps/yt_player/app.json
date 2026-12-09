@@ -2,7 +2,7 @@
   "id": "yt_player",
   "title": "YT Player",
   "description": "YouTube in masina: cautare cu tastatura pe ecran, redare prin playerul media BMW, urmatoarea piesa automat.",
-  "version": "0.11.4",
+  "version": "0.12.0",
   "vendor": "timiangelin",
   "loggingId": "OAY1",
   "iconGlyph": "YT",
@@ -23,11 +23,13 @@
         "playFile",
         "createPlaylist",
         "setCombiListMode",
-        "sendButtonEvent"
+        "sendButtonEvent",
+        "setPlaybackSpeed"
       ],
       "_broadcasts": [
         "playbackErrorEvent"
-      ]
+      ],
+      "currentItemMetadata": "rs"
     },
     "org.genivi.am.commandinterface.CommandControl": {
       "_optional": "vede conexiunile audio (sursa -> difuzoare)",

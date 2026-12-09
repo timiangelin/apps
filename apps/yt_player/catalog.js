@@ -130,4 +130,19 @@ function buttonEvent(action, phase) {
   return found ? args : null;
 }
 
-module.exports = { playlistItem: playlistItem, buttonEvent: buttonEvent, notes: function () { return notes.slice(); }, error: function () { return err; } };
+/** setPlaybackSpeed argument meaning "paused" (speed 0) or "normal", from the catalog's PlaybackSpeed type. */
+function playbackSpeed(paused) {
+  var m = method(MP, 'setPlaybackSpeed');
+  if (!m || !m.inputs || !m.inputs[0]) return null;
+  var inp = m.inputs[0], r = inp.dataRef || inp.type, t = dtype(r), en = enumNames(t), v;
+  if (t && t.type === 'typedef' && t.dataRef) { r = t.dataRef; t = dtype(r); en = enumNames(t); }
+  if (en.length) {
+    v = paused ? en.filter(function (e) { return /PAUSE|STOP|ZERO|_0$|^S0$/.test(e); })[0]
+               : en.filter(function (e) { return /NORMAL|_1$|X1|ONE|100/.test(e); })[0];
+    if (notes.length < 14) notes.push('viteza: ' + en.join(' '));
+    if (!v) return null;
+  } else v = paused ? 0 : (/Float|Double/.test(String(r)) ? 1 : 100);
+  var o = {}; o[inp.name] = v; return o;
+}
+
+module.exports = { playbackSpeed: playbackSpeed, playlistItem: playlistItem, buttonEvent: buttonEvent, notes: function () { return notes.slice(); }, error: function () { return err; } };
