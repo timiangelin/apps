@@ -29,7 +29,7 @@ function dtype(name) {
 
 // the struct's members: the first array (or map) of entries that have a name
 function members(t) {
-  if (!t || typeof t !== 'object') return [];
+  if (!t || typeof t !== 'object' || t.type === 'enum') return [];
   var keys = ['members', 'fields', 'elements', 'struct', 'items'];
   for (var i = 0; i < keys.length; i++) if (t[keys[i]]) { var l = list(t[keys[i]]); if (l.length && l[0].name) return l; }
   for (var k in t) if (Array.isArray(t[k]) && t[k].length && t[k][0] && t[k][0].name && (t[k][0].dataRef || t[k][0].type)) return t[k];
@@ -39,6 +39,7 @@ function members(t) {
 // an enumeration's value names
 function enumNames(t) {
   if (!t || typeof t !== 'object') return [];
+  if (t.type === 'enum' && t.items && typeof t.items === 'object' && !Array.isArray(t.items)) return Object.keys(t.items);
   var keys = ['enumerators', 'values', 'enumeration', 'enum', 'literals'];
   for (var i = 0; i < keys.length; i++) {
     var v = t[keys[i]];
@@ -64,6 +65,7 @@ function defaults(ref, depth) {
   if (/^Utf|String/.test(ref)) return '';
   if (/ByteBuffer/.test(ref)) return Buffer.alloc(0);
   var t = dtype(ref);
+  if (t && t.type === 'typedef' && t.dataRef) return defaults(t.dataRef, depth + 1);
   var en = enumNames(t);
   if (en.length) return en[0];
   var ms = members(t);
@@ -77,7 +79,7 @@ function playlistItem(pos, id, title, artist) {
   var m = method(MP, 'createPlaylist');
   var listRef = m && m.inputs && m.inputs[0] && (m.inputs[0].dataRef || m.inputs[0].type);
   var lt = dtype(listRef);
-  var itemRef = lt && (lt.elementType || lt.arrayOf || lt.element || (lt.array && lt.array.dataRef));
+  var itemRef = lt && (lt.elementType || lt.arrayOf || lt.element || (lt.type === 'array' && lt.dataRef) || (lt.array && lt.array.dataRef));
   if (!itemRef && lt) { var ms0 = members(lt); if (ms0.length === 1) itemRef = ms0[0].dataRef; }
   var it = dtype(itemRef);
   var meta = [{ key: 'TITLE', value: { stringValue: title || id } }, { key: 'ARTIST', value: { stringValue: artist || 'YouTube' } }];
@@ -85,7 +87,8 @@ function playlistItem(pos, id, title, artist) {
   var ms = members(it);
   if (!ms.length) { notes.push('MediaItem necunoscut: list ' + short(lt) + ' item ' + short(it)); return { position: pos, metadata: meta }; }
   ms.forEach(function (mb) {
-    var r = String(mb.dataRef || mb.type || ''), n = mb.name;
+    var r = String(mb.dataRef || mb.type || ''), n = mb.name, td = dtype(r);
+    if (td && td.type === 'typedef' && td.dataRef) r = String(td.dataRef);
     if (/meta/i.test(n) || /Metadata/.test(r)) out[n] = meta;
     else if (/ByteBuffer/.test(r)) out[n] = Buffer.from(String(id || ''));
     else if (/^U?Int/.test(r)) out[n] = pos;
@@ -100,13 +103,20 @@ function playlistItem(pos, id, title, artist) {
 function buttonEvent(action) {
   var m = method(MP, 'sendButtonEvent');
   if (!m) { notes.push('sendButtonEvent lipseste din catalog'); return null; }
-  var args = {}, found = false, words = { PAUSE: /PAUSE/, PLAY: /^(?!.*PAUSE).*PLAY/, NEXT: /NEXT|FORWARD|SKIP_?F/, PREV: /PREV|BACK|SKIP_?B/ }[action];
+  var want = { PAUSE: ['PAUSE', 'PLAY_PAUSE', 'PLAYPAUSE', 'TOGGLE_PLAY_PAUSE'], PLAY: ['PLAY', 'PLAY_PAUSE', 'PLAYPAUSE', 'TOGGLE_PLAY_PAUSE', 'RESUME'],
+               NEXT: ['ITEM_NEXT', 'NEXT'], PREV: ['ITEM_PREV', 'PREV'] }[action] || [action];
+  var args = {}, found = false;
   (m.inputs || []).forEach(function (inp) {
     var r = inp.dataRef || inp.type, t = dtype(r), en = enumNames(t);
     if (en.length) {
-      var pick = en.filter(function (e) { return words.test(e); })[0];
-      if (/STATE|PRESS|ACTION/i.test(inp.name) || /State|Press|Action/.test(r)) pick = en.filter(function (e) { return /RELEASE|SHORT|PRESSED/.test(e); })[0] || en[0];
-      if (pick && words.test(pick)) found = true;
+      var isState = /STATE|PRESS|ACTION|EVENT_?TYPE/i.test(inp.name) || /State|Press|Action/.test(r);
+      var pick;
+      if (isState) pick = en.filter(function (e) { return /SHORT|RELEASE|PRESSED|CLICK/.test(e); })[0] || en[0];
+      else {
+        want.some(function (w) { if (en.indexOf(w) >= 0) { pick = w; return true; } return false; });
+        if (pick) found = true;
+        else if (notes.length < 10) notes.push('butoane: ' + en.filter(function (e) { return /PLAY|PAUSE|STOP|RESUME/.test(e); }).join(' '));
+      }
       args[inp.name] = pick || en[0];
     } else args[inp.name] = defaults(r);
   });
