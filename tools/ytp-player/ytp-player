@@ -244,6 +244,14 @@ function ensureCa() {
 // yt-dlp's cache (YouTube's player code and its solved signatures): kept on flash, so a fetch after a restart of
 // the car does not download and solve the player again (that is most of a cold start's wait)
 var YTCACHE = '/var/opt/ytp-cache';
+// the cache keeps each YouTube player version it saw: past 20 MB it starts over (checked at start)
+function trimCache() {
+  var total = 0;
+  function walk(d) { try { fs.readdirSync(d).forEach(function (x) { var p = d + '/' + x, st = fs.lstatSync(p); if (st.isDirectory()) walk(p); else total += st.size; }); } catch (e) { /* */ } }
+  walk(YTCACHE);
+  if (total > 20 * 1024 * 1024) { try { cp.execFileSync('rm', ['-rf', '--', YTCACHE]); } catch (e) { /* */ } }
+}
+try { trimCache(); } catch (e) { /* */ }
 function ensureCache(uid, gid) {
   try { fs.mkdirSync(YTCACHE, 448); } catch (e) { /* exists */ }
   try { fs.chownSync(YTCACHE, uid, gid); fs.chmodSync(YTCACHE, 448); return true; } catch (e) { return false; }
@@ -693,6 +701,6 @@ setInterval(function () {
 }, 250);
 
 setInterval(function () {
-  status({ version: '0.15.0', prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.15.1', prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });
