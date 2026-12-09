@@ -145,6 +145,12 @@ def do_info(j):
             info = ydl.extract_info('https://www.youtube.com/watch?v=' + vid, download=False)
         if info and info.get('formats'):
             INFOS[vid] = (time.time(), ydl.sanitize_info(info), True)
+        # a long trip: only the newest look-ups stay (each holds the clip's whole format list)
+        now = time.time()
+        for k in [k for k, e in INFOS.items() if now - e[0] > INFO_MAX_S]:
+            INFOS.pop(k, None)
+        while len(INFOS) > 9:
+            INFOS.pop(min(INFOS, key=lambda k: INFOS[k][0]), None)
     except Exception:  # noqa: BLE001 - the play looks it up itself
         pass
 
@@ -163,6 +169,8 @@ def do_play(j):
 
     ent = INFOS.pop(vid, None) if vid else None
     if vid:
+        if len(PLAYED) > 500:
+            PLAYED.clear()
         PLAYED.add(vid)
     with yt_dlp.YoutubeDL(params(j['job'], client, j['dir'], hook)) as ydl:
         if ent and ent[2] == client and time.time() - ent[0] < INFO_MAX_S:
