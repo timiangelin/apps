@@ -325,7 +325,11 @@ function startFetch(req, uid, gid, isPre) {
     f.results = [];
     args = ['/run/ytp-player/fetch.py', tools.ytdlp].concat(cacheArg, ['--flat-playlist', '--print', 'YTR %(.{id,title,channel,duration})j', req.q]);
   } else {
-    args = ['/run/ytp-player/fetch.py', tools.ytdlp].concat(cacheArg, ['--no-playlist', '--no-progress', '-f', '140/bestaudio[ext=m4a]/bestaudio',
+    // visionos: AAC 140 over https with no PO token and no JavaScript to solve (RideTube's choice, measured
+    // 2026-11-03): no node start, no player download. If it fails, once more with yt-dlp's default clients.
+    var fast = req.fallback ? [] : ['--extractor-args', 'youtube:player_client=visionos'];
+    f.client = req.fallback ? 'implicit' : 'visionos';
+    args = ['/run/ytp-player/fetch.py', tools.ytdlp].concat(cacheArg, fast, ['--no-playlist', '--no-progress', '-N', '4', '--retries', '10', '-f', '140/bestaudio[ext=m4a]/bestaudio',
       '-o', DL + '/%(id)s.%(ext)s', '--print', 'after_move:YTP %(.{filepath,title,acodec,abr,asr,ext,channel,duration,id})j', '--no-simulate']);
   }
   if (tools.node) args.push('--js-runtimes', 'node:' + tools.node);
@@ -373,7 +377,18 @@ function startFetch(req, uid, gid, isPre) {
       }
       try { fs.chmodSync(f.file, 420); f.size = fs.statSync(f.file).size; } catch (e) { /* */ }
       f.state = 'gata';
-    } else { f.state = 'eroare'; f.error = 'yt-dlp a iesit cu ' + code; }
+    } else {
+      // the fast client failed for a reason other than the clip itself: the default clients, at once
+      var gone = /not available|unavailable|private|removed|copyright|confirm your age/i.test(f.log.join(' '));
+      if (!req.fallback && !gone) {
+        var again = Object.assign({}, req, { fallback: true });
+        if (!isPre) { f.log.push('client visionos a esuat, reincerc cu clientii impliciti'); startFetch(again, uid, gid, false); return; }
+        if (me && me.adopt) { startFetch(Object.assign(again, { t: me.adopt.t }), uid, gid, false); return; }
+        pendingPre = { id: idOf(req.q), keep: req.keep, uid: uid, gid: gid, t: req.t, fallback: true };
+        return;
+      }
+      f.state = 'eroare'; f.error = 'yt-dlp a iesit cu ' + code;
+    }
     f.secs = Math.round((Date.now() - f.started) / 100) / 10;
     if (isPre) {
       if (me && me.adopt) {
@@ -404,7 +419,7 @@ function pollPrefetch() {
   if ((ready && ready.id === p.id) || (pre && pre.id === p.id)) { pendingPre = null; return; }
   if (pchild) killPre();
   ready = null; pendingPre = null;
-  startFetch({ t: p.t, q: 'https://www.youtube.com/watch?v=' + p.id, op: 'play', keep: p.keep }, p.uid, p.gid, true);
+  startFetch({ t: p.t, q: 'https://www.youtube.com/watch?v=' + p.id, op: 'play', keep: p.keep, fallback: !!p.fallback }, p.uid, p.gid, true);
 }
 setInterval(pollPrefetch, 1000);
 
@@ -550,6 +565,6 @@ setInterval(function () {
 }, 250);
 
 setInterval(function () {
-  status({ version: '0.11.1', prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.12.0', prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });
