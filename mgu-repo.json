@@ -35,7 +35,7 @@
     {
       "id": "ytp-player",
       "path": "tools/ytp-player",
-      "version": "0.10.0",
+      "version": "0.10.1",
       "title": "YT Player video",
       "description": "Player pentru YT Player: imagine de test, sunet de test WAV si sunet de pe YouTube (yt-dlp) pe un tmpfs vazut de playerul BMW.",
       "mguHmi": [
@@ -46,7 +46,38 @@
         "exec": "ytp-player",
         "user": "root",
         "runtimeDirectory": "ytp-player"
+      },
+      "requires": {
+        "mgu-python": "1.0.2",
+        "jap-node22": "22.23.4",
+        "jap-ridetube-d": "0.5.12"
       }
+    }
+  ],
+  "components": [
+    {
+      "id": "jap-ridetube-d",
+      "kind": "tool",
+      "path": "tools/jap-ridetube-d",
+      "title": "RideTube service (pentru YT Player)",
+      "description": "Uneltele lui RideTube (JustAnotherPU/ridetube, GPL-3.0), neschimbate, versiunea 0.5.12: yt-dlp, ytfetch.py si decodorul video ytdec. YT Player le foloseste pentru sunet si video.",
+      "uninstallable": true,
+      "mguHmi": [
+        "ID7"
+      ],
+      "optional": true
+    },
+    {
+      "id": "jap-node22",
+      "kind": "tool",
+      "path": "tools/jap-node22",
+      "title": "Node.js 22",
+      "description": "Node.js 22 pentru yt-dlp (YouTube cere un runtime JavaScript). Acelasi program ca jap-node22 al lui RideTube.",
+      "uninstallable": true,
+      "mguHmi": [
+        "ID7"
+      ],
+      "optional": true
     }
   ]
 }

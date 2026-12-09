@@ -1,0 +1,45 @@
+{
+  "id": "jap-node22",
+  "kind": "tool",
+  "version": "22.23.4",
+  "license": "MIT",
+  "title": "Node.js 22",
+  "description": "Node.js 22 LTS (nodejs.org's unofficial linux-x64-glibc-217 build, the same program as RideTube's jap-node22 22.23.4) at /var/opt/jap-node22/current/bin/node, for YT Player's yt-dlp and RideTube's tools. Shipped as node.xz and unpacked at install by mgu-python (packaging by pinguinooo/idrive7-apps, MIT).",
+  "requires": {
+    "mgu-deploy": "0.7.0",
+    "mgu-python": "1.0.2"
+  },
+  "uninstallable": true,
+  "mguHmi": [
+    "ID7"
+  ],
+  "files": [
+    {
+      "path": "node.xz",
+      "mode": "0644"
+    },
+    {
+      "path": "unpack.js",
+      "mode": "0644"
+    },
+    {
+      "path": "check.sh",
+      "mode": "0755"
+    },
+    {
+      "path": "LICENSE",
+      "mode": "0644"
+    }
+  ],
+  "activate": [
+    "node",
+    "unpack.js"
+  ],
+  "check": [
+    "check.sh"
+  ],
+  "units": [],
+  "enable": [],
+  "recmgr": [],
+  "restart": []
+}

@@ -395,6 +395,7 @@ function vStart(id, uid, gid) {
   var pos0 = vReq ? Math.max(0, Math.floor(vReq.pos + (vReq.playing ? Date.now() - vReq.at : 0))) : 0;
   var args = ['-I', RT + '/ytfetch.py', 'fetch', id, dir, '--cache-dir', cache, '--height', '480', '--avc1',
     '--stream', '90000,20000', '--video-dir', dir, '--budget', String(200 * 1024 * 1024)];
+  if (pos0 > 2000) args.push('--start-ms', String(pos0));
   vStreamNotes();
   var env = { HOME: cache, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', SSL_CERT_FILE: '/run/ytp-player/ca.pem' };
   try { vFetch = cp.spawn(py, args, { uid: uid, gid: gid, cwd: '/', env: env, stdio: ['pipe', 'pipe', 'pipe'] }); } catch (e) { video.state = 'eroare'; vlog('ytfetch: ' + e.message); return; }
@@ -447,6 +448,6 @@ setInterval(function () {
 }, 250);
 
 setInterval(function () {
-  status({ version: '0.10.0', video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.10.1', video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });
