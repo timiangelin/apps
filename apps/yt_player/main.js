@@ -61,7 +61,7 @@ mgu.run({
       var yst = ytReq ? playerStatus() : null, yf = yst && yst.fetch;
       if (yf) {
         live.push('## YOUTUBE (' + yf.state + ')');
-        ['q', 'uid', 'ca', 'error', 'file', 'title', 'acodec', 'abr', 'asr', 'size', 'cmd'].forEach(function (k) { if (yf[k]) live = live.concat(wrap(k + ': ' + yf[k], 105)); });
+        ['q', 'uid', 'ca', 'df', 'mounted', 'error', 'file', 'title', 'acodec', 'abr', 'asr', 'size', 'cmd'].forEach(function (k) { if (yf[k]) live = live.concat(wrap(k + ': ' + yf[k], 105)); });
         (yf.tools || []).forEach(function (x) { live = live.concat(wrap('unealta: ' + x, 105)); });
         (yf.log || []).forEach(function (x) { live = live.concat(wrap(x, 105)); });
       }
@@ -96,7 +96,7 @@ mgu.run({
     ctx.ui.onClick('BTN_PAUSE', function () {
       var st = audio.state();
       var playing = /STATE_PLAY/.test(st) && !audio.isMuted();
-      audio.button(playing ? 'PAUSE' : 'PLAY');
+      audio.button(playing ? 'PAUSE' : 'PLAY').then(function (r) { if (r === 'refetch' && qi >= 0) playIndex(qi); });
     });
     ctx.ui.onClick('BTN_SKIP', function () { playIndex(qi + 1); });
 
@@ -105,7 +105,7 @@ mgu.run({
     var results = [], queue = [], qi = -1, now = null, endedAt = 0, wasPlaying = false, playStart = 0, playedMs = 0, lastTick = 0, viewAt = 0;
     function request(op, q) {
       ytReq = Date.now(); ytOp = op;
-      try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-request.json'), JSON.stringify({ op: op, q: q, t: ytReq })); ytLine = op === 'search' ? 'Caut "' + q + '"...' : 'Descarc...'; }
+      try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-request.json'), JSON.stringify({ op: op, q: q, t: ytReq, keep: op === 'search' && now ? now.id : '' })); ytLine = op === 'search' ? 'Caut "' + q + '"...' : 'Descarc...'; }
       catch (e) { ytLine = 'nu pot scrie cererea: ' + e.message; }
     }
     // fromResults: a tap in the list makes that list the queue; otherwise next/auto-next stay in the queue
@@ -213,7 +213,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.12.2', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.12.3', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {

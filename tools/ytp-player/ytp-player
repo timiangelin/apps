@@ -59,7 +59,7 @@ function isMount(d) {
 }
 try {
   try { fs.mkdirSync(MEDIA, 457); } catch (e) { /* exists */ }
-  if (!isMount(MEDIA)) cp.execFileSync('mount', ['-t', 'tmpfs', '-o', 'size=262144k,mode=711,nosuid,nodev,noexec', 'tmpfs', MEDIA], { timeout: 5000 });
+  if (!isMount(MEDIA)) cp.execFileSync('mount', ['-t', 'tmpfs', '-o', 'size=524288k,mode=711,nosuid,nodev,noexec', 'tmpfs', MEDIA], { timeout: 5000 });
   fs.chmodSync(MEDIA, 457);
 } catch (e) { copyErr.push('mount ' + MEDIA + ': ' + e.message); }
 var DIRS = [MEDIA, '/run/jap-ridetube-media', '/dev/shm'];
@@ -233,11 +233,15 @@ function startFetch(req, uid, gid) {
   if (!tools.python || !tools.ytdlp) { f.state = 'eroare'; f.error = !tools.python ? 'lipseste python 3.9+' : 'lipseste yt-dlp'; return; }
   if (!fs.existsSync('/run/mgu-uplink/lease.json')) { f.state = 'eroare'; f.error = 'fara internet (mgu-uplink: nicio conexiune)'; return; }
   try {
+    // the media tmpfs must be there (else files land on /run itself, which is small)
+    if (!isMount(MEDIA)) { try { cp.execFileSync('mount', ['-t', 'tmpfs', '-o', 'size=524288k,mode=711,nosuid,nodev,noexec', 'tmpfs', MEDIA], { timeout: 5000 }); fs.chmodSync(MEDIA, 457); } catch (e) { f.log.push('mount: ' + e.message); } }
     try { fs.mkdirSync(DL, 493); } catch (e) { /* exists */ }
     fs.chownSync(DL, uid, gid); fs.chmodSync(DL, 493);
-    // keep the newest files (one may be playing): drop all but 3
-    fs.readdirSync(DL).map(function (x) { var p = DL + '/' + x; try { return { p: p, m: fs.statSync(p).mtime.getTime() }; } catch (e) { return null; } })
-      .filter(Boolean).sort(function (a, b) { return b.m - a.m; }).slice(3).forEach(function (o) { try { fs.unlinkSync(o.p); } catch (e) { /* */ } });
+    // only the song playing now stays (req.keep); partial downloads and older songs go
+    var keep = req.keep ? String(req.keep) : '';
+    fs.readdirSync(DL).forEach(function (x) { if (keep && x.indexOf(keep + '.') === 0 && !/\.part|\.ytdl|\.temp/.test(x)) return; try { fs.unlinkSync(DL + '/' + x); } catch (e) { /* */ } });
+    f.df = sh('df -k ' + DL + ' | tail -1').replace(/\s+/g, ' ');
+    f.mounted = isMount(MEDIA);
     fs.writeFileSync('/run/ytp-player/fetch.py', WRAP, { mode: 420 });
   } catch (e) { f.state = 'eroare'; f.error = 'pregatire: ' + e.message; return; }
   // best AAC first (the BMW player plays M4A from USB), then any best audio
@@ -311,12 +315,12 @@ function pollRequest() {
     if (op === 'search') q = 'ytsearch10:' + q.replace(/^ytsearch\d*:/, '');
     else if (/^[A-Za-z0-9_-]{11}$/.test(q)) q = 'https://www.youtube.com/watch?v=' + q;
     else if (!/^(ytsearch\d*:|https:\/\/(www\.|m\.|music\.)?youtube\.com\/|https:\/\/youtu\.be\/)/.test(q)) q = 'ytsearch1:' + q;
-    startFetch({ t: req.t, q: q, op: op }, st.uid, st.gid);
+    startFetch({ t: req.t, q: q, op: op, keep: typeof req.keep === 'string' ? req.keep.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20) : '' }, st.uid, st.gid);
   });
 }
 setInterval(pollRequest, 1000);
 
 setInterval(function () {
-  status({ version: '0.7.1', tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.7.2', tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });

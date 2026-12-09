@@ -264,13 +264,12 @@ function create(ctx) {
           .then(function (r) { muted = { src: c.sourceID, sink: c.sinkID, at: playedMs }; add('PAUSE: sunet oprit (' + short(r, 40) + ')'); return 'mute'; });
       }).catch(function (e) { add('PAUSE eroare: ' + (e && e.message || e)); return null; });
     }
-    // PLAY: reconnect if we cut the sound; if the player is not playing any more, play the file again from where it was
-    var at = muted ? muted.at : playedMs, mc = muted;
-    var step = mc ? getAm().then(function (am) { return ctx.signals.call(am, 'connect', { sourceID: mc.src, sinkID: mc.sink }, 5000); })
-      .then(function (r) { muted = null; add('PLAY: sunet reconectat ' + short(r, 40)); }) : getProxy().then(function (p) { return sendKey(p, 'PLAY'); });
-    return step.then(function () { return wait(1500); }).then(function () {
-      if (/STATE_PLAY/.test(state)) { add('PLAY: OK'); return 'play'; }
-      if (!cur) { add('PLAY: nu am ce relua'); return null; }
+    // PLAY: cutting the sound stops the player, so play the file again (playPath connects) and seek to where it was
+    var at = muted ? muted.at : playedMs;
+    muted = null;
+    if (!cur) { add('PLAY: nu am ce relua'); return Promise.resolve(null); }
+    if (!fs.existsSync(cur.f)) { add('PLAY: fisierul nu mai e, il descarc din nou'); return Promise.resolve('refetch'); }
+    return Promise.resolve().then(function () {
       add('PLAY: reiau piesa de la ' + Math.round(at / 1000) + ' s');
       return playPath(cur.f, cur.meta, true).then(function () {
         var ta = catalog.timeArg(at);
