@@ -416,6 +416,38 @@ def fit_to_unit(manifest, spec, catalog=None):
             missing[iface + ': ' + ', '.join(gone)] = reason.get(iface) or 'these signals'
             if not any(entry.get(k) for k in ('attributes', 'methods', 'broadcasts')):
                 del proxies[iface]
+    # "scan": [regex, ...] in app.json: every interface of this unit whose name matches is added with all its
+    # notifiable fields and all its events (read only), on instance "1" or its first instance. For listening to
+    # signals whose names differ between firmwares (hard keys); the app finds the same set in the catalog at runtime.
+    for rx in spec.get('scan') or []:
+        try:
+            cre = re.compile(rx)
+        except re.error:
+            continue
+        for iface, unit in have.items():
+            if not isinstance(unit, dict) or not cre.search(iface):
+                continue
+            inst_map = (instance_ids or {}).get(iface)
+            inst = '1' if not isinstance(inst_map, dict) or '1' in inst_map or not inst_map else sorted(inst_map)[0]
+            fields = unit.get('fields') if isinstance(unit.get('fields'), dict) else {}
+            attrs = {n: ('r' if 'getter' in f else '') + 's' for n, f in fields.items() if isinstance(f, dict) and 'notifier' in f}
+            evts = sorted(names(unit.get('events')) - {None})
+            if not attrs and not evts:
+                continue
+            entry = proxies.get(iface)
+            if isinstance(entry, dict):          # declared in app.json: add what it lacks
+                a = entry.setdefault('attributes', {})
+                for n, m in attrs.items():
+                    a.setdefault(n, m)
+                if evts:
+                    entry['broadcasts'] = sorted(set(entry.get('broadcasts') or []) | set(evts))
+                continue
+            if entry is not None:
+                continue
+            entry = {'instances': inst}
+            if attrs: entry['attributes'] = attrs
+            if evts: entry['broadcasts'] = evts
+            proxies[iface] = entry
     return missing
 
 
