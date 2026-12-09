@@ -345,6 +345,18 @@ function vStop() {
   if (vFetch) { try { vFetch.kill('SIGKILL'); } catch (e) { /* */ } vFetch = null; }
   vId = null;
 }
+// how ytfetch.py follows the position in stream mode and where it checks free space (shown in Diagnostic)
+var vNotes = null;
+function vStreamNotes() {
+  if (vNotes) { video.notes = vNotes; return; }
+  vNotes = [];
+  try {
+    fs.readFileSync(RT + '/ytfetch.py', 'utf8').split('\n').forEach(function (l, i) {
+      if (vNotes.length < 14 && /stdin|almost full|statvfs|disk_usage|budget|def .*stream|readline/.test(l)) vNotes.push((i + 1) + ': ' + l.trim().slice(0, 150));
+    });
+  } catch (e) { vNotes.push('ytfetch.py: ' + e.message); }
+  video.notes = vNotes;
+}
 function vSend(l) { if (vDec) { try { vDec.stdin.write(l + '\n'); } catch (e) { /* */ } } }
 function vStartDec(dir) {
   if (vDec || !fs.existsSync(RT + '/ytdec')) return;
@@ -377,23 +389,32 @@ function vStart(id, uid, gid) {
   } catch (e) { video.state = 'eroare'; vlog('pregatire: ' + e.message); return; }
   var py = fs.existsSync('/var/opt/mgu-python/current/bin/python3') ? '/var/opt/mgu-python/current/bin/python3' : (tools && tools.python);
   if (!py || !fs.existsSync(RT + '/ytfetch.py')) { video.state = 'eroare'; vlog('lipseste ytfetch.py / python'); return; }
-  var args = ['-I', RT + '/ytfetch.py', 'fetch', id, dir, '--cache-dir', cache, '--height', '480', '--avc1'];
+  // streaming ("buffering din mers"): only a window around the playback position is kept on the tmpfs,
+  // so a long clip needs no free flash and the picture starts after the first seconds
+  try { if (isMount(MEDIA)) cp.execFileSync('mount', ['-o', 'remount,size=1048576k', MEDIA], { timeout: 5000 }); } catch (e) { vlog('remount: ' + e.message); }
+  var pos0 = vReq ? Math.max(0, Math.floor(vReq.pos + (vReq.playing ? Date.now() - vReq.at : 0))) : 0;
+  var args = ['-I', RT + '/ytfetch.py', 'fetch', id, dir, '--cache-dir', cache, '--height', '480', '--avc1',
+    '--stream', '90000,20000', '--video-dir', dir, '--budget', String(200 * 1024 * 1024)];
+  vStreamNotes();
   var env = { HOME: cache, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', SSL_CERT_FILE: '/run/ytp-player/ca.pem' };
-  try { vFetch = cp.spawn(py, args, { uid: uid, gid: gid, cwd: '/', env: env, stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { video.state = 'eroare'; vlog('ytfetch: ' + e.message); return; }
+  try { vFetch = cp.spawn(py, args, { uid: uid, gid: gid, cwd: '/', env: env, stdio: ['pipe', 'pipe', 'pipe'] }); } catch (e) { video.state = 'eroare'; vlog('ytfetch: ' + e.message); return; }
   vlog('ytfetch ' + args.slice(2).join(' '));
   var me = vFetch, buf = '', first = 0;
+  me.stdin.on('error', function () { /* gone */ });
+  try { me.stdin.write('pos ' + pos0 + '\n'); } catch (e) { /* */ }
   me.stdout.on('data', function (b) {
     buf += b; var i;
     while ((i = buf.indexOf('\n')) >= 0) {
       var l = buf.slice(0, i); buf = buf.slice(i + 1);
       var m = null; try { m = JSON.parse(l); } catch (e) { /* */ }
       if (!m) { if (l) vlog(l); continue; }
-      if (m.ev === 'video' || m.ev === 'done') {
+      if (m.ev === 'video' || m.ev === 'video_head' || m.ev === 'video_ready' || m.ev === 'done') {
         video.fetched = l.slice(0, 120);
-        if (!first) { first = Date.now(); setTimeout(function () { if (vFetch === me || video.id === id) vStartDec(dir); }, 3000); }
+        if (!first) { first = Date.now(); setTimeout(function () { if (vFetch === me || video.id === id) vStartDec(dir); }, 1000); }
         if (m.ev === 'done') vStartDec(dir);
       } else if (m.ev === 'error') { video.state = 'eroare'; vlog('ytfetch: ' + l); }
       else if (m.ev === 'meta') video.meta = l.slice(0, 160);
+      else vlog('ytfetch: ' + l.slice(0, 200));
     }
   });
   me.stderr.on('data', function (b) { String(b).split('\n').filter(Boolean).slice(-2).forEach(vlog); });
@@ -414,9 +435,10 @@ function pollVideo() {
 }
 setInterval(pollVideo, 1000);
 setInterval(function () {
-  if (!vDec || !vReq) return;
+  if ((!vDec && !vFetch) || !vReq) return;
   var pos = Math.max(0, Math.floor(vReq.pos + (vReq.playing ? Date.now() - vReq.at : 0)));
   vSend('clock ' + pos);
+  if (vFetch && Math.abs(pos - (video.fpos || -1e9)) >= 1000) { try { vFetch.stdin.write('pos ' + pos + '\n'); } catch (e) { /* */ } video.fpos = pos; }
   var want = vReq.show ? 1 : 0;
   if (want !== video.shown) { vSend('video ' + want); video.shown = want; }
   var pl = !!vReq.playing;
@@ -425,6 +447,6 @@ setInterval(function () {
 }, 250);
 
 setInterval(function () {
-  status({ version: '0.9.0', video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.10.0', video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });

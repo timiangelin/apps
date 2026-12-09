@@ -67,6 +67,7 @@ mgu.run({
         live.push('## VIDEO (redare)');
         ['state', 'id', 'pos', 'shown', 'meta', 'fetched', 'stats'].forEach(function (k) { if (vv[k] != null) live = live.concat(wrap(k + ': ' + vv[k], 105)); });
         (vv.log || []).forEach(function (x) { live = live.concat(wrap(x, 105)); });
+        if (vv.notes) { live.push('-- ytfetch stream:'); vv.notes.forEach(function (x) { live = live.concat(wrap(x, 105)); }); }
       }
       live.push('## VOLAN (interfete din masina)');
       // steering wheel: catalog interfaces with keys / buttons (from the ytp-probe report, section VOLAN)
