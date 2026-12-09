@@ -65,6 +65,8 @@ mgu.run({
         pv.forEach(function (x) { if (/^## VIDEO/.test(x)) inVid = true; else if (/^## /.test(x)) inVid = false; else if (inVid) live = live.concat(wrap(x.trim(), 105)); });
       } catch (e) { /* */ }
       var vst = playerStatus(), vv = vst && vst.video;
+      if (vst && vst.prefetch) { live.push('## URMATOAREA (descarcata in avans)'); live = live.concat(wrap(JSON.stringify(vst.prefetch), 105)); }
+      if (vst && vst.fetch && vst.fetch.prefetched) live.push('piesa curenta: luata din descarcarea in avans');
       if (vv) {
         live.push('## VIDEO (redare)');
         ['state', 'id', 'pos', 'shown', 'meta', 'fetched', 'stats'].forEach(function (k) { if (vv[k] != null) live = live.concat(wrap(k + ': ' + vv[k], 105)); });
@@ -211,6 +213,11 @@ mgu.run({
           wasPlaying = false; playedMs = 0; playStart = Date.now();
           meta.next = queue.slice(qi + 1, qi + 6).map(function (x) { return { id: x.id, title: x.title, artist: x.channel }; });
           audio.playPath(f.file, meta); playingId = meta.id;
+          // the next song of the queue is downloaded beforehand (ytp-player 0.11.0+), so it starts at once
+          var nx = queue.length > 1 ? queue[(qi + 1) % queue.length] : null;
+          if (nx && nx.id !== meta.id) {
+            try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-prefetch.json'), JSON.stringify({ t: Date.now(), id: nx.id, keep: meta.id })); } catch (e) { /* */ }
+          }
         }
       }
     }
@@ -297,7 +304,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.17.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.18.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {

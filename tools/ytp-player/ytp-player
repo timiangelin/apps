@@ -228,11 +228,43 @@ var TAG = "# tagm4a.py <file.m4a> <title> <artist>: writes iTunes tags (moov/udt
 
 function setFetch(o) { fetch = o; }
 
-function startFetch(req, uid, gid) {
-  if (child) { try { child.kill('SIGKILL'); } catch (e) { /* */ } child = null; }
+// Prefetch: while a song plays, the app names the next one in its queue (yt-prefetch.json); we download it
+// beforehand, so ⏭ or the end of the song starts it at once. One at a time, never beside a fetch the app waits for.
+var pchild = null, pre = null, ready = null, pendingPre = null, lastPre = 0, fgDoneAt = 0;
+function idOf(q) { var m = /[?&]v=([A-Za-z0-9_-]{11})/.exec(q) || /^([A-Za-z0-9_-]{11})$/.exec(q); return m ? m[1] : ''; }
+function killPre() { if (pchild) { try { pchild.kill('SIGKILL'); } catch (e) { /* */ } } pchild = null; pre = null; }
+function readyFetch(r, t) {
+  var f = { op: 'play', state: 'gata', t: t, q: r.id, log: ['descarcat in avans'], prefetched: true };
+  ['file', 'title', 'acodec', 'abr', 'asr', 'ext', 'channel', 'duration', 'id', 'size', 'tag'].forEach(function (k) { f[k] = r[k]; });
+  return f;
+}
+
+function startFetch(req, uid, gid, isPre) {
+  if (!isPre && req.op !== 'search') {
+    var want = idOf(req.q);
+    // already downloaded beforehand: play it now
+    if (want && ready && ready.id === want && ready.file && fs.existsSync(ready.file)) {
+      if (child) { try { child.kill('SIGKILL'); } catch (e) { /* */ } child = null; }
+      setFetch(readyFetch(ready, req.t)); ready = null; fgDoneAt = Date.now();
+      return;
+    }
+    // being downloaded beforehand: wait for that one instead of starting again
+    if (want && pre && pchild && pre.id === want) {
+      if (child) { try { child.kill('SIGKILL'); } catch (e) { /* */ } child = null; }
+      var w = { op: 'play', state: 'descarc', t: req.t, q: req.q, uid: uid, log: ['se descarca deja in avans...'] };
+      setFetch(w); pre.adopt = w;
+      return;
+    }
+    killPre(); ready = null;
+  } else if (!isPre && pre && pchild) {
+    // a search: never two YouTube requests at once; the prefetch starts again after it
+    pendingPre = pre.again; killPre();
+  }
+  if (isPre) { if (pchild) return; }
+  else if (child) { try { child.kill('SIGKILL'); } catch (e) { /* */ } child = null; }
   if (!tools || !tools.python || !tools.ytdlp) tools = findTools();
   var f = { op: req.op || 'play', state: 'caut', t: req.t, q: req.q, uid: uid, tools: tools.notes, log: [] };
-  setFetch(f);
+  if (isPre) { pre = { id: idOf(req.q), f: f, adopt: null, again: { id: idOf(req.q), keep: req.keep, uid: uid, gid: gid, t: req.t } }; } else setFetch(f);
   if (!tools.python || !tools.ytdlp) { f.state = 'eroare'; f.error = !tools.python ? 'lipseste python 3.9+' : 'lipseste yt-dlp'; return; }
   if (!fs.existsSync('/run/mgu-uplink/lease.json')) { f.state = 'eroare'; f.error = 'fara internet (mgu-uplink: nicio conexiune)'; return; }
   try {
@@ -242,7 +274,19 @@ function startFetch(req, uid, gid) {
     fs.chownSync(DL, uid, gid); fs.chmodSync(DL, 493);
     // only the song playing now stays (req.keep); partial downloads and older songs go
     var keep = req.keep ? String(req.keep) : '';
-    fs.readdirSync(DL).forEach(function (x) { if (keep && x.indexOf(keep + '.') === 0 && !/\.part|\.ytdl|\.temp/.test(x)) return; try { fs.unlinkSync(DL + '/' + x); } catch (e) { /* */ } });
+    // a prefetch keeps everything (the song playing included); a search keeps the song downloaded beforehand
+    var keep2 = ready && ready.id || '';
+    if (!isPre) fs.readdirSync(DL).forEach(function (x) {
+      if (/\.part|\.ytdl|\.temp/.test(x)) { try { fs.unlinkSync(DL + '/' + x); } catch (e) { /* */ } return; }
+      if ((keep && x.indexOf(keep + '.') === 0) || (keep2 && x.indexOf(keep2 + '.') === 0)) return;
+      try { fs.unlinkSync(DL + '/' + x); } catch (e) { /* */ }
+    });
+    else fs.readdirSync(DL).forEach(function (x) {
+      // older prefetched songs (not the one playing: the app names it in keep)
+      if (keep && x.indexOf(keep + '.') === 0) return;
+      if (x.indexOf(pre.id + '.') === 0) return;
+      try { if (Date.now() - fs.statSync(DL + '/' + x).mtimeMs > 20000) fs.unlinkSync(DL + '/' + x); } catch (e) { /* */ }
+    });
     f.df = sh('df -k ' + DL + ' | tail -1').replace(/\s+/g, ' ');
     f.mounted = isMount(MEDIA);
     fs.writeFileSync('/run/ytp-player/fetch.py', WRAP, { mode: 420 });
@@ -274,7 +318,9 @@ function startFetch(req, uid, gid) {
   f.state = 'descarc';
   f.cmd = args.slice(1).join(' ').slice(0, 500);
   var env = { HOME: DL, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', PYTHONIOENCODING: 'utf-8', SSL_CERT_FILE: ca, REQUESTS_CA_BUNDLE: ca };
-  try { child = cp.spawn(tools.python, args, { uid: uid, gid: gid, cwd: DL, env: env }); } catch (e) { f.state = 'eroare'; f.error = 'spawn: ' + e.message; return; }
+  var proc;
+  try { proc = cp.spawn(tools.python, args, { uid: uid, gid: gid, cwd: DL, env: env }); } catch (e) { f.state = 'eroare'; f.error = 'spawn: ' + e.message; if (isPre) pre = null; return; }
+  if (isPre) pchild = proc; else child = proc;
   function line(b) {
     String(b).split('\n').filter(Boolean).forEach(function (l) {
       var m = /^YTP (.+)$/.exec(l), r = /^YTR (.+)$/.exec(l);
@@ -288,13 +334,18 @@ function startFetch(req, uid, gid) {
       } else { f.log.push(l.slice(0, 400)); if (f.log.length > 20) f.log.shift(); }
     });
   }
-  child.stdout.on('data', line); child.stderr.on('data', line);
-  var kid = child;
+  proc.stdout.on('data', line); proc.stderr.on('data', line);
+  var kid = proc, me = pre;
   var timer = setTimeout(function () { try { kid.kill('SIGKILL'); } catch (e) { /* */ } }, req.op === 'search' ? 60000 : 300000);
-  child.on('close', function (code) {
+  proc.on('close', function (code) {
     clearTimeout(timer);
-    if (kid !== child) return;
-    child = null;
+    if (isPre) {
+      if (kid !== pchild) return;
+      pchild = null; pre = null;
+    } else {
+      if (kid !== child) return;
+      child = null; fgDoneAt = Date.now();
+    }
     if (f.op === 'search') { f.state = f.results.length ? 'gata' : 'eroare'; if (!f.results.length) f.error = 'niciun rezultat (cod ' + code + ')'; return; }
     if (f.file && fs.existsSync(f.file)) {
       if (/\.(m4a|mp4)$/.test(f.file)) {
@@ -307,8 +358,38 @@ function startFetch(req, uid, gid) {
       try { fs.chmodSync(f.file, 420); f.size = fs.statSync(f.file).size; } catch (e) { /* */ }
       f.state = 'gata';
     } else { f.state = 'eroare'; f.error = 'yt-dlp a iesit cu ' + code; }
+    if (isPre) {
+      if (me && me.adopt) {
+        // the app asked for it meanwhile: hand it over
+        if (f.state === 'gata') { var g = readyFetch(f, me.adopt.t); setFetch(g); }
+        else { me.adopt.state = 'eroare'; me.adopt.error = f.error; me.adopt.log = f.log; }
+        fgDoneAt = Date.now();
+      } else if (f.state === 'gata') ready = f;
+    }
   });
 }
+
+// the app's prefetch wish: the next song of its queue, started 5 s after the last fetch it waited for
+function pollPrefetch() {
+  var base = '/var/opt/public/oap', dirs;
+  try { dirs = fs.readdirSync(base); } catch (e) { return; }
+  dirs.forEach(function (d) {
+    var file = base + '/' + d + '/data/yt-prefetch.json', r;
+    try { r = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return; }
+    if (!r || !r.t || r.t <= lastPre || !/^[A-Za-z0-9_-]{11}$/.test(r.id || '')) return;
+    lastPre = r.t;
+    var st = fs.statSync(file);
+    pendingPre = { id: r.id, keep: /^[A-Za-z0-9_-]{11}$/.test(r.keep || '') ? r.keep : '', uid: st.uid, gid: st.gid, t: r.t };
+  });
+  if (pre && !pchild) pre = null;   // a prefetch that could not start
+  if (!pendingPre || child || Date.now() - fgDoneAt < 5000) return;
+  var p = pendingPre;
+  if ((ready && ready.id === p.id) || (pre && pre.id === p.id)) { pendingPre = null; return; }
+  if (pchild) killPre();
+  ready = null; pendingPre = null;
+  startFetch({ t: p.t, q: 'https://www.youtube.com/watch?v=' + p.id, op: 'play', keep: p.keep }, p.uid, p.gid, true);
+}
+setInterval(pollPrefetch, 1000);
 
 // the app's request file (any app data dir; the owner of that dir is the uid that gets internet)
 function pollRequest() {
@@ -452,6 +533,6 @@ setInterval(function () {
 }, 250);
 
 setInterval(function () {
-  status({ version: '0.10.2', video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.11.0', prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });
