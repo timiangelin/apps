@@ -164,7 +164,14 @@ function create(ctx) {
     // languageCode: 'und' (undetermined) as 3 ASCII bytes, 0x756E64 = 7695972, as RideTube passes it
     return ctx.signals.call(p, 'playFile', { path: f, languageCode: LANG_UND }, 6000).then(function (r) {
       add('  raspuns ' + short(r, 80));
-      return wait(3000);
+      // return as soon as the player plays this very file (so a seek right after lands early), at most 3 s
+      var name = f.split('/').pop(), t0 = Date.now();
+      return new Promise(function (res) {
+        (function poll() {
+          if ((/STATE_PLAY/.test(state) && path.indexOf(name) >= 0) || err !== errBefore || Date.now() - t0 > 3000) return res();
+          setTimeout(poll, 100);
+        })();
+      });
     }).then(function () {
       var playing = /PLAY(?!ER)|PLAYING|STATE_PLAY/.test(state) && !/STOP|PAUSE/.test(state);
       var unplayable = err !== errBefore && /UNPLAYABLE|ERROR/i.test(err);
