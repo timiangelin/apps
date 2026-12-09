@@ -1,0 +1,68 @@
+'use strict';
+// MEDIA YOUTUBE phone remote: a page the car serves to a phone (on the phone's hotspot / USB tethering, or on the
+// car's Wi-Fi). Runs as the app's own uid, started by ytp-player only while the remote is on.
+//   stdin (one JSON line): {"port", "token", "dir"}   dir: the app's data folder
+// The phone's actions go to <dir>/yt-remote.json {t, do, q?, i?}, which the app carries out; the page shows what
+// the app writes to <dir>/yt-now.json. Every /api call needs "Authorization: Bearer <token>" (the token is in the
+// QR code's link, after #, so it is never in a request line). 10 wrong tokens from an address: 429 from then on.
+var http = require('http'), fs = require('fs'), crypto = require('crypto');
+var cfg = null, buf = '', wrong = {}, lastDo = 0;
+
+function same(a, b) {
+  var x = crypto.createHash('sha256').update(String(a)).digest(), y = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(x, y);
+}
+function send(res, code, type, body) {
+  res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' });
+  res.end(body);
+}
+function json(res, code, o) { send(res, code, 'application/json; charset=utf-8', JSON.stringify(o)); }
+function readNow() { try { return JSON.parse(fs.readFileSync(cfg.dir + '/yt-now.json', 'utf8')); } catch (e) { return null; } }
+function act(o) {
+  var tmp = cfg.dir + '/yt-remote.json.tmp';
+  o.t = Date.now();
+  fs.writeFileSync(tmp, JSON.stringify(o));
+  fs.renameSync(tmp, cfg.dir + '/yt-remote.json');
+}
+
+function handle(req, res) {
+  var ip = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  var path = req.url.split('?')[0];
+  if (req.method === 'GET' && (path === '/' || path === '/index.html')) return send(res, 200, 'text/html; charset=utf-8', PAGE);
+  if (path.indexOf('/api/') !== 0) return send(res, 404, 'text/plain', 'not found');
+  var auth = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  if ((wrong[ip] || 0) >= 10 && !same(auth, cfg.token)) return json(res, 429, { error: 'prea multe incercari' });
+  if (!auth || !same(auth, cfg.token)) { wrong[ip] = (wrong[ip] || 0) + 1; return json(res, 401, { error: 'scaneaza codul de pe ecranul masinii' }); }
+  if (req.method === 'GET' && path === '/api/state') return json(res, 200, readNow() || { error: 'aplicatia nu raspunde' });
+  if (req.method === 'POST' && path === '/api/do') {
+    var body = '';
+    req.on('data', function (d) { body += d; if (body.length > 4096) req.destroy(); });
+    req.on('end', function () {
+      var o = null; try { o = JSON.parse(body); } catch (e) { /* */ }
+      if (!o || ['search', 'play', 'next', 'prev', 'pause', 'queue'].indexOf(o.do) < 0) return json(res, 400, { error: 'cerere gresita' });
+      if (Date.now() - lastDo < 700) return json(res, 429, { error: 'prea repede' });
+      lastDo = Date.now();
+      var a = { do: o.do };
+      if (o.do === 'search') {
+        a.q = String(o.q || '').replace(/[\u0000-\u001f​-‏‪-‮]/g, ' ').trim().slice(0, 200);
+        if (!a.q) return json(res, 400, { error: 'scrie ce cauti' });
+      }
+      if (o.do === 'play' || o.do === 'queue') { a.i = Math.floor(Number(o.i)); a.id = String(o.id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 11); if (!(a.i >= 0)) return json(res, 400, { error: 'cerere gresita' }); }
+      try { act(a); } catch (e) { return json(res, 500, { error: 'nu pot trimite: ' + e.message }); }
+      json(res, 200, { ok: true });
+    });
+    return;
+  }
+  json(res, 404, { error: 'not found' });
+}
+
+process.stdin.on('data', function (d) {
+  buf += d;
+  var i = buf.indexOf('\n');
+  if (cfg || i < 0) return;
+  cfg = JSON.parse(buf.slice(0, i));
+  var srv = http.createServer(handle);
+  srv.on('error', function (e) { process.stdout.write(JSON.stringify({ error: e.message }) + '\n'); process.exit(1); });
+  srv.listen(cfg.port, '0.0.0.0', function () { process.stdout.write(JSON.stringify({ listening: true }) + '\n'); });
+});
+process.stdin.on('end', function () { process.exit(0); });

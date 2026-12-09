@@ -380,6 +380,114 @@ function fetchThumb(id, uid, gid) {
   });
 }
 
+
+// ---------------------------------------------------------------------------------------------------------------
+// Phone remote: while the app asks for it (<data>/yt-remote-on.json), a small web server under the app's uid serves
+// a page to a phone: the phone that gives the car internet (its hotspot or USB tethering: the uplink's router) or
+// a phone on the car's Wi-Fi (wlan_bridge, wireless CarPlay). Port 8472, opened in the unit's firewall (ip filter
+// input) and in mgu-uplink's (inet mgu_uplink input: only the router) only while on, by rules tagged "ytp-remote".
+// Off after an hour without a phone action, when the app says so, and at start.
+var REMOTE_SRC = "'use strict';\n// MEDIA YOUTUBE phone remote: a page the car serves to a phone (on the phone's hotspot / USB tethering, or on the\n// car's Wi-Fi). Runs as the app's own uid, started by ytp-player only while the remote is on.\n//   stdin (one JSON line): {\"port\", \"token\", \"dir\"}   dir: the app's data folder\n// The phone's actions go to <dir>/yt-remote.json {t, do, q?, i?}, which the app carries out; the page shows what\n// the app writes to <dir>/yt-now.json. Every /api call needs \"Authorization: Bearer <token>\" (the token is in the\n// QR code's link, after #, so it is never in a request line). 10 wrong tokens from an address: 429 from then on.\nvar http = require('http'), fs = require('fs'), crypto = require('crypto');\nvar cfg = null, buf = '', wrong = {}, lastDo = 0;\n\nfunction same(a, b) {\n  var x = crypto.createHash('sha256').update(String(a)).digest(), y = crypto.createHash('sha256').update(String(b)).digest();\n  return crypto.timingSafeEqual(x, y);\n}\nfunction send(res, code, type, body) {\n  res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' });\n  res.end(body);\n}\nfunction json(res, code, o) { send(res, code, 'application/json; charset=utf-8', JSON.stringify(o)); }\nfunction readNow() { try { return JSON.parse(fs.readFileSync(cfg.dir + '/yt-now.json', 'utf8')); } catch (e) { return null; } }\nfunction act(o) {\n  var tmp = cfg.dir + '/yt-remote.json.tmp';\n  o.t = Date.now();\n  fs.writeFileSync(tmp, JSON.stringify(o));\n  fs.renameSync(tmp, cfg.dir + '/yt-remote.json');\n}\n\nfunction handle(req, res) {\n  var ip = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');\n  var path = req.url.split('?')[0];\n  if (req.method === 'GET' && (path === '/' || path === '/index.html')) return send(res, 200, 'text/html; charset=utf-8', PAGE);\n  if (path.indexOf('/api/') !== 0) return send(res, 404, 'text/plain', 'not found');\n  var auth = String(req.headers.authorization || '').replace(/^Bearer\\s+/i, '');\n  if ((wrong[ip] || 0) >= 10 && !same(auth, cfg.token)) return json(res, 429, { error: 'prea multe incercari' });\n  if (!auth || !same(auth, cfg.token)) { wrong[ip] = (wrong[ip] || 0) + 1; return json(res, 401, { error: 'scaneaza codul de pe ecranul masinii' }); }\n  if (req.method === 'GET' && path === '/api/state') return json(res, 200, readNow() || { error: 'aplicatia nu raspunde' });\n  if (req.method === 'POST' && path === '/api/do') {\n    var body = '';\n    req.on('data', function (d) { body += d; if (body.length > 4096) req.destroy(); });\n    req.on('end', function () {\n      var o = null; try { o = JSON.parse(body); } catch (e) { /* */ }\n      if (!o || ['search', 'play', 'next', 'prev', 'pause', 'queue'].indexOf(o.do) < 0) return json(res, 400, { error: 'cerere gresita' });\n      if (Date.now() - lastDo < 700) return json(res, 429, { error: 'prea repede' });\n      lastDo = Date.now();\n      var a = { do: o.do };\n      if (o.do === 'search') {\n        a.q = String(o.q || '').replace(/[\\u0000-\\u001f​-‏‪-‮]/g, ' ').trim().slice(0, 200);\n        if (!a.q) return json(res, 400, { error: 'scrie ce cauti' });\n      }\n      if (o.do === 'play' || o.do === 'queue') { a.i = Math.floor(Number(o.i)); a.id = String(o.id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 11); if (!(a.i >= 0)) return json(res, 400, { error: 'cerere gresita' }); }\n      try { act(a); } catch (e) { return json(res, 500, { error: 'nu pot trimite: ' + e.message }); }\n      json(res, 200, { ok: true });\n    });\n    return;\n  }\n  json(res, 404, { error: 'not found' });\n}\n\nprocess.stdin.on('data', function (d) {\n  buf += d;\n  var i = buf.indexOf('\\n');\n  if (cfg || i < 0) return;\n  cfg = JSON.parse(buf.slice(0, i));\n  var srv = http.createServer(handle);\n  srv.on('error', function (e) { process.stdout.write(JSON.stringify({ error: e.message }) + '\\n'); process.exit(1); });\n  srv.listen(cfg.port, '0.0.0.0', function () { process.stdout.write(JSON.stringify({ listening: true }) + '\\n'); });\n});\nprocess.stdin.on('end', function () { process.exit(0); });\n";
+var REMOTE_PAGE = "<!DOCTYPE html>\n<html lang=\"ro\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n<meta name=\"theme-color\" content=\"#14182a\">\n<title>MEDIA YOUTUBE</title>\n<style>\n  :root { --bg: #14182a; --card: #1f2540; --line: #2d3456; --txt: #f2f4fa; --dim: #9aa3c0; --red: #e1001a; --gold: #ffd23f; }\n  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }\n  body { margin: 0; font: 16px/1.35 -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; background: linear-gradient(#3b1d33, var(--bg) 320px); color: var(--txt); min-height: 100vh; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }\n  header { display: flex; align-items: center; gap: 10px; padding: 14px 16px 6px; }\n  .logo { width: 30px; height: 30px; border-radius: 50%; background: var(--red); position: relative; flex: none; }\n  .logo:after { content: \"\"; position: absolute; left: 12px; top: 8px; border-left: 11px solid #fff; border-top: 7px solid transparent; border-bottom: 7px solid transparent; }\n  header b { font-size: 17px; letter-spacing: .5px; }\n  header small { margin-left: auto; color: var(--dim); font-size: 13px; }\n  main { padding: 0 14px 30px; max-width: 640px; margin: 0 auto; }\n  .now { background: rgba(255,255,255,.06); border-radius: 18px; padding: 14px; margin-top: 8px; }\n  .now img { width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: 12px; background: #2a2f45; display: block; }\n  .t { font-size: 19px; font-weight: 700; margin: 12px 0 2px; }\n  .a { color: var(--dim); }\n  .bar { display: flex; align-items: center; gap: 10px; margin: 12px 0 4px; font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; }\n  .track { flex: 1; height: 6px; background: rgba(255,255,255,.18); border-radius: 3px; overflow: hidden; }\n  .fill { height: 100%; width: 0; background: #fff; border-radius: 3px; }\n  .ctl { display: flex; justify-content: center; align-items: center; gap: 26px; margin-top: 10px; }\n  .ctl button { border: 0; border-radius: 50%; width: 64px; height: 64px; background: rgba(255,255,255,.12); color: #fff; font-size: 24px; }\n  .ctl button.big { width: 80px; height: 80px; background: #fff; color: var(--bg); font-size: 30px; }\n  .line { color: var(--gold); font-size: 13px; margin-top: 8px; min-height: 17px; text-align: center; }\n  form { display: flex; gap: 8px; margin: 18px 0 10px; }\n  input { flex: 1; min-width: 0; font-size: 17px; padding: 13px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--txt); }\n  form button { border: 0; border-radius: 12px; padding: 0 18px; font-size: 16px; font-weight: 700; background: var(--red); color: #fff; }\n  h3 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--dim); margin: 18px 4px 8px; }\n  .item { display: flex; gap: 12px; align-items: center; padding: 8px; border-radius: 12px; background: var(--card); margin-bottom: 8px; }\n  .item.on { outline: 2px solid var(--red); }\n  .item img { width: 96px; height: 54px; object-fit: cover; border-radius: 8px; flex: none; background: #2a2f45; }\n  .item div { min-width: 0; }\n  .item .it { font-weight: 600; font-size: 15px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }\n  .item .ia { color: var(--dim); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n  .err { background: #5a1520; color: #ffd7dc; padding: 12px 14px; border-radius: 12px; margin-top: 12px; display: none; }\n  .empty { color: var(--dim); text-align: center; padding: 10px; }\n</style>\n</head>\n<body>\n<header><span class=\"logo\"></span><b>MEDIA YOUTUBE</b><small id=\"conn\">...</small></header>\n<main>\n  <div class=\"err\" id=\"err\"></div>\n  <section class=\"now\">\n    <img id=\"img\" alt=\"\" onerror=\"this.style.visibility='hidden'\">\n    <div class=\"t\" id=\"title\">Nimic nu cântă</div>\n    <div class=\"a\" id=\"artist\">Caută o piesă mai jos</div>\n    <div class=\"bar\"><span id=\"pos\">0:00</span><div class=\"track\"><div class=\"fill\" id=\"fill\"></div></div><span id=\"dur\">--:--</span></div>\n    <div class=\"ctl\">\n      <button id=\"prev\" aria-label=\"Anterioara\">&#9198;</button>\n      <button id=\"play\" class=\"big\" aria-label=\"Pauză / Play\">&#9199;</button>\n      <button id=\"next\" aria-label=\"Următoarea\">&#9197;</button>\n    </div>\n    <div class=\"line\" id=\"line\"></div>\n  </section>\n  <form id=\"f\"><input id=\"q\" type=\"search\" enterkeyhint=\"search\" placeholder=\"Caută pe YouTube...\" autocomplete=\"off\"><button>Caută</button></form>\n  <h3 id=\"rh\" style=\"display:none\">Rezultate</h3>\n  <div id=\"res\"></div>\n  <h3 id=\"uh\" style=\"display:none\">Urmează</h3>\n  <div id=\"up\"></div>\n</main>\n<script>\n(function () {\n  var token = (location.hash || '').slice(1), $ = function (id) { return document.getElementById(id); };\n  var last = null, busy = false;\n  function api(method, path, body) {\n    return fetch(path, { method: method, headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' })\n      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j; }); });\n  }\n  function err(t) { var e = $('err'); e.textContent = t || ''; e.style.display = t ? 'block' : 'none'; }\n  function mmss(s) { s = Math.max(0, Math.round(s || 0)); var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = ('0' + s % 60).slice(-2); return h ? h + ':' + ('0' + m).slice(-2) + ':' + x : m + ':' + x; }\n  function thumb(id) { return id ? 'https://i.ytimg.com/vi/' + id + '/mqdefault.jpg' : ''; }\n  function row(it, i, on, kind) {\n    var d = document.createElement('div'); d.className = 'item' + (on ? ' on' : '');\n    var im = document.createElement('img'); im.onerror = function () { this.style.visibility = 'hidden'; }; im.src = thumb(it.id); im.loading = 'lazy'; d.appendChild(im);\n    var w = document.createElement('div');\n    var a = document.createElement('div'); a.className = 'it'; a.textContent = it.title || ''; w.appendChild(a);\n    var b = document.createElement('div'); b.className = 'ia'; b.textContent = (it.channel || '') + (it.duration ? '  ·  ' + mmss(it.duration) : ''); w.appendChild(b);\n    d.appendChild(w);\n    d.onclick = function () { send({ do: kind, i: i, id: it.id }); };\n    return d;\n  }\n  function list(el, head, items, onId, kind, offset) {\n    el.innerHTML = '';\n    $(head).style.display = items && items.length ? 'block' : 'none';\n    (items || []).forEach(function (it, k) { el.appendChild(row(it, (offset || 0) + k, it.id === onId, kind)); });\n  }\n  function show(s) {\n    if (!s || s.error) { err(s && s.error); return; }\n    err('');\n    $('conn').textContent = 'conectat';\n    $('title').textContent = s.title || 'Nimic nu cântă';\n    $('artist').textContent = s.title ? (s.channel || '') + (s.parts > 1 ? '  ·  mix, partea ' + s.part + '/' + s.parts : '') : 'Caută o piesă mai jos';\n    var src = thumb(s.id); if ($('img').getAttribute('src') !== src) { $('img').style.visibility = 'visible'; $('img').setAttribute('src', src); }\n    $('pos').textContent = mmss(s.pos); $('dur').textContent = s.dur ? mmss(s.dur) : '--:--';\n    $('fill').style.width = (s.dur ? Math.min(100, 100 * s.pos / s.dur) : 0) + '%';\n    $('play').innerHTML = s.playing ? '&#10074;&#10074;' : '&#9654;';\n    $('line').textContent = s.line || '';\n    var key = JSON.stringify([s.results, s.queue, s.id, s.qi]);\n    if (key !== last) {\n      last = key;\n      list($('res'), 'rh', s.results, s.id, 'play', 0);\n      list($('up'), 'uh', s.queue, null, 'queue', (s.qi || 0) + 1);\n    }\n  }\n  function poll() {\n    api('GET', '/api/state').then(show, function (e) { $('conn').textContent = 'fără legătură'; err(e.message); }).then(function () { setTimeout(poll, 1500); });\n  }\n  function send(o) {\n    if (busy) return; busy = true;\n    api('POST', '/api/do', o).then(function () { err(''); setTimeout(function () { api('GET', '/api/state').then(show, function () {}); }, 400); }, function (e) { err(e.message); })\n      .then(function () { busy = false; });\n  }\n  $('prev').onclick = function () { send({ do: 'prev' }); };\n  $('next').onclick = function () { send({ do: 'next' }); };\n  $('play').onclick = function () { send({ do: 'pause' }); };\n  $('f').onsubmit = function (e) { e.preventDefault(); var q = $('q').value.trim(); if (q) { send({ do: 'search', q: q }); $('q').blur(); } };\n  if (!token) { err('Scanează codul QR de pe ecranul mașinii (MEDIA YOUTUBE → TELEFON).'); return; }\n  poll();\n})();\n</script>\n</body>\n</html>\n";
+var REMOTE_PORT = 8472, REMOTE_TAG = 'ytp-remote', REMOTE_IDLE_MS = 3600000;
+var remote = { on: false }, rChild = null, rLastOn = 0, rTries = 0;
+function nftRun(args) { return cp.execFileSync('nft', args, { timeout: 8000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); }
+function taggedIn(fam, table, chain) {
+  var out; try { out = nftRun(['-a', 'list', 'chain', fam, table, chain]); } catch (e) { return null; }
+  return out.split('\n').filter(function (l) { return l.indexOf('comment "' + REMOTE_TAG + '"') >= 0; }).map(function (l) {
+    var h = /# handle (\d+)\s*$/.exec(l), i = /iifname "([^"]+)"/.exec(l), sa = /ip saddr (\d+\.\d+\.\d+\.\d+)/.exec(l);
+    return h ? { handle: h[1], key: (i ? i[1] : '') + ' ' + (sa ? sa[1] : '') } : null;
+  }).filter(Boolean);
+}
+function setRules(fam, table, chain, want) {
+  var have = taggedIn(fam, table, chain);
+  if (!have) return;   // no such chain here
+  var k = function (l) { return l.slice().sort().join(','); };
+  if (k(have.map(function (r) { return r.key; })) === k(want.map(function (w) { return w.iface + ' ' + (w.from || ''); }))) return;
+  have.forEach(function (r) { try { nftRun(['delete', 'rule', fam, table, chain, 'handle', r.handle]); } catch (e) { /* */ } });
+  want.forEach(function (w) {
+    try {
+      nftRun(['insert', 'rule', fam, table, chain, 'iifname', '"' + w.iface + '"'].concat(w.from ? ['ip', 'saddr', w.from] : [],
+        ['tcp', 'dport', String(REMOTE_PORT), 'accept', 'comment', '"' + REMOTE_TAG + '"']));
+    } catch (e) { remote.ruleError = String(e.message || e).slice(0, 200); }
+  });
+}
+function uplinkLease() {
+  try {
+    var l = JSON.parse(fs.readFileSync('/run/mgu-uplink/lease.json', 'utf8'));
+    if (/^[A-Za-z0-9_.-]{1,15}$/.test(String(l.interface)) && /^\d+\.\d+\.\d+\.\d+$/.test(String(l.ip)) && /^\d+\.\d+\.\d+\.\d+$/.test(String(l.router))) return l;
+  } catch (e) { /* offline */ }
+  return null;
+}
+function carWifiAddr() {
+  var a = (require('os').networkInterfaces().wlan_bridge || []).filter(function (x) { return x.family === 'IPv4' || x.family === 4; })[0];
+  return a ? a.address : null;
+}
+function remoteRules(on) {
+  var lease = on ? uplinkLease() : null, wifi = on ? carWifiAddr() : null;
+  var unit = [], up = [];
+  if (wifi) unit.push({ iface: 'wlan_bridge' });
+  if (lease) { unit.push({ iface: lease.interface, from: lease.router }); up.push({ iface: lease.interface, from: lease.router }); }
+  setRules('ip', 'filter', 'input', unit);
+  setRules('inet', 'mgu_uplink', 'input', up);
+  // the links: the phone that gives internet first, then the car's Wi-Fi
+  var urls = [];
+  if (lease) urls.push('http://' + lease.ip + ':' + REMOTE_PORT + '/');
+  if (wifi) urls.push('http://' + wifi + ':' + REMOTE_PORT + '/');
+  remote.urls = urls;
+}
+function writeRemote() {
+  try { fs.writeFileSync('/run/ytp-player/remote.json', JSON.stringify({ on: remote.on, urls: remote.urls || [], token: remote.on ? remote.token : '', until: remote.until || 0, error: remote.error || remote.ruleError || null, listening: !!remote.listening }), { mode: 420 }); } catch (e) { /* */ }
+}
+function remoteOff(why) {
+  if (rChild) { try { rChild.kill('SIGKILL'); } catch (e) { /* */ } rChild = null; }
+  remote = { on: false, why: why || '' };
+  try { remoteRules(false); } catch (e) { /* */ }
+  writeRemote();
+}
+function startRemoteChild() {
+  if (!remote.on || rChild) return;
+  var node = (tools && tools.node) || process.execPath;
+  try { fs.writeFileSync('/run/ytp-player/remote.js', 'var PAGE = ' + JSON.stringify(REMOTE_PAGE) + ';\n' + REMOTE_SRC, { mode: 420 }); } catch (e) { remote.error = 'remote.js: ' + e.message; return; }
+  var c;
+  try { c = cp.spawn(node, ['/run/ytp-player/remote.js'], { uid: remote.uid, gid: remote.gid, cwd: '/', env: {}, stdio: ['pipe', 'pipe', 'pipe'] }); }
+  catch (e) { remote.error = 'spawn: ' + e.message; return; }
+  rChild = c; remote.listening = false;
+  c.stdin.on('error', function () { /* */ });
+  c.stdin.write(JSON.stringify({ port: REMOTE_PORT, token: remote.token, dir: remote.dir }) + '\n');
+  c.stdout.on('data', function (b) { String(b).split('\n').filter(Boolean).forEach(function (l) { var m = null; try { m = JSON.parse(l); } catch (e) { /* */ } if (m && m.listening) { remote.listening = true; remote.error = null; rTries = 0; } else if (m && m.error) remote.error = m.error; }); writeRemote(); });
+  c.stderr.on('data', function (b) { remote.error = String(b).trim().split('\n').pop().slice(0, 200); });
+  c.on('exit', function () { if (rChild === c) { rChild = null; remote.listening = false; if (remote.on && ++rTries <= 5) setTimeout(startRemoteChild, 3000); writeRemote(); } });
+}
+function remoteOn(dir, uid, gid) {
+  if (remote.on && remote.dir === dir) { remote.until = Date.now() + REMOTE_IDLE_MS; writeRemote(); return; }
+  remoteOff('');
+  if (!tools) tools = findTools();
+  remote = { on: true, dir: dir, uid: uid, gid: gid, token: require('crypto').randomBytes(12).toString('hex'), until: Date.now() + REMOTE_IDLE_MS, urls: [] };
+  rTries = 0;
+  try { remoteRules(true); } catch (e) { remote.ruleError = String(e.message || e).slice(0, 200); }
+  startRemoteChild();
+  writeRemote();
+}
+// the app's switch, the phone's actions (they keep it on), the rules every 5 s (a firewall reload drops them)
+setInterval(function () {
+  var base = '/var/opt/public/oap', dirs;
+  try { dirs = fs.readdirSync(base); } catch (e) { return; }
+  dirs.forEach(function (d) {
+    var dir = base + '/' + d + '/data', f = dir + '/yt-remote-on.json', r, st;
+    try { r = JSON.parse(fs.readFileSync(f, 'utf8')); st = fs.statSync(f); } catch (e) { return; }
+    if (!r || !r.t || r.t <= rLastOn) return;
+    rLastOn = r.t;
+    if (r.on) remoteOn(dir, st.uid, st.gid); else remoteOff('oprit din aplicatie');
+  });
+  if (!remote.on) return;
+  try { var act = fs.statSync(remote.dir + '/yt-remote.json').mtimeMs; if (act + REMOTE_IDLE_MS > remote.until) remote.until = act + REMOTE_IDLE_MS; } catch (e) { /* none yet */ }
+  if (Date.now() > remote.until) { remoteOff('o ora fara folosire'); return; }
+  try { remoteRules(true); } catch (e) { /* */ }
+  writeRemote();
+}, 5000);
+try { remoteOff('pornire'); } catch (e) { /* */ }
+
 function setFetch(o) { fetch = o; }
 
 // Prefetch: while a song plays, the app names the next one in its queue (yt-prefetch.json); we download it
@@ -741,6 +849,6 @@ setInterval(function () {
 }, 250);
 
 setInterval(function () {
-  status({ version: '0.16.0', parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.17.0', remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });

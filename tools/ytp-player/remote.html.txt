@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14182a">
+<title>MEDIA YOUTUBE</title>
+<style>
+  :root { --bg: #14182a; --card: #1f2540; --line: #2d3456; --txt: #f2f4fa; --dim: #9aa3c0; --red: #e1001a; --gold: #ffd23f; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; font: 16px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: linear-gradient(#3b1d33, var(--bg) 320px); color: var(--txt); min-height: 100vh; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  header { display: flex; align-items: center; gap: 10px; padding: 14px 16px 6px; }
+  .logo { width: 30px; height: 30px; border-radius: 50%; background: var(--red); position: relative; flex: none; }
+  .logo:after { content: ""; position: absolute; left: 12px; top: 8px; border-left: 11px solid #fff; border-top: 7px solid transparent; border-bottom: 7px solid transparent; }
+  header b { font-size: 17px; letter-spacing: .5px; }
+  header small { margin-left: auto; color: var(--dim); font-size: 13px; }
+  main { padding: 0 14px 30px; max-width: 640px; margin: 0 auto; }
+  .now { background: rgba(255,255,255,.06); border-radius: 18px; padding: 14px; margin-top: 8px; }
+  .now img { width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: 12px; background: #2a2f45; display: block; }
+  .t { font-size: 19px; font-weight: 700; margin: 12px 0 2px; }
+  .a { color: var(--dim); }
+  .bar { display: flex; align-items: center; gap: 10px; margin: 12px 0 4px; font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .track { flex: 1; height: 6px; background: rgba(255,255,255,.18); border-radius: 3px; overflow: hidden; }
+  .fill { height: 100%; width: 0; background: #fff; border-radius: 3px; }
+  .ctl { display: flex; justify-content: center; align-items: center; gap: 26px; margin-top: 10px; }
+  .ctl button { border: 0; border-radius: 50%; width: 64px; height: 64px; background: rgba(255,255,255,.12); color: #fff; font-size: 24px; }
+  .ctl button.big { width: 80px; height: 80px; background: #fff; color: var(--bg); font-size: 30px; }
+  .line { color: var(--gold); font-size: 13px; margin-top: 8px; min-height: 17px; text-align: center; }
+  form { display: flex; gap: 8px; margin: 18px 0 10px; }
+  input { flex: 1; min-width: 0; font-size: 17px; padding: 13px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--txt); }
+  form button { border: 0; border-radius: 12px; padding: 0 18px; font-size: 16px; font-weight: 700; background: var(--red); color: #fff; }
+  h3 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--dim); margin: 18px 4px 8px; }
+  .item { display: flex; gap: 12px; align-items: center; padding: 8px; border-radius: 12px; background: var(--card); margin-bottom: 8px; }
+  .item.on { outline: 2px solid var(--red); }
+  .item img { width: 96px; height: 54px; object-fit: cover; border-radius: 8px; flex: none; background: #2a2f45; }
+  .item div { min-width: 0; }
+  .item .it { font-weight: 600; font-size: 15px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .item .ia { color: var(--dim); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .err { background: #5a1520; color: #ffd7dc; padding: 12px 14px; border-radius: 12px; margin-top: 12px; display: none; }
+  .empty { color: var(--dim); text-align: center; padding: 10px; }
+</style>
+</head>
+<body>
+<header><span class="logo"></span><b>MEDIA YOUTUBE</b><small id="conn">...</small></header>
+<main>
+  <div class="err" id="err"></div>
+  <section class="now">
+    <img id="img" alt="" onerror="this.style.visibility='hidden'">
+    <div class="t" id="title">Nimic nu cântă</div>
+    <div class="a" id="artist">Caută o piesă mai jos</div>
+    <div class="bar"><span id="pos">0:00</span><div class="track"><div class="fill" id="fill"></div></div><span id="dur">--:--</span></div>
+    <div class="ctl">
+      <button id="prev" aria-label="Anterioara">&#9198;</button>
+      <button id="play" class="big" aria-label="Pauză / Play">&#9199;</button>
+      <button id="next" aria-label="Următoarea">&#9197;</button>
+    </div>
+    <div class="line" id="line"></div>
+  </section>
+  <form id="f"><input id="q" type="search" enterkeyhint="search" placeholder="Caută pe YouTube..." autocomplete="off"><button>Caută</button></form>
+  <h3 id="rh" style="display:none">Rezultate</h3>
+  <div id="res"></div>
+  <h3 id="uh" style="display:none">Urmează</h3>
+  <div id="up"></div>
+</main>
+<script>
+(function () {
+  var token = (location.hash || '').slice(1), $ = function (id) { return document.getElementById(id); };
+  var last = null, busy = false;
+  function api(method, path, body) {
+    return fetch(path, { method: method, headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j; }); });
+  }
+  function err(t) { var e = $('err'); e.textContent = t || ''; e.style.display = t ? 'block' : 'none'; }
+  function mmss(s) { s = Math.max(0, Math.round(s || 0)); var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = ('0' + s % 60).slice(-2); return h ? h + ':' + ('0' + m).slice(-2) + ':' + x : m + ':' + x; }
+  function thumb(id) { return id ? 'https://i.ytimg.com/vi/' + id + '/mqdefault.jpg' : ''; }
+  function row(it, i, on, kind) {
+    var d = document.createElement('div'); d.className = 'item' + (on ? ' on' : '');
+    var im = document.createElement('img'); im.onerror = function () { this.style.visibility = 'hidden'; }; im.src = thumb(it.id); im.loading = 'lazy'; d.appendChild(im);
+    var w = document.createElement('div');
+    var a = document.createElement('div'); a.className = 'it'; a.textContent = it.title || ''; w.appendChild(a);
+    var b = document.createElement('div'); b.className = 'ia'; b.textContent = (it.channel || '') + (it.duration ? '  ·  ' + mmss(it.duration) : ''); w.appendChild(b);
+    d.appendChild(w);
+    d.onclick = function () { send({ do: kind, i: i, id: it.id }); };
+    return d;
+  }
+  function list(el, head, items, onId, kind, offset) {
+    el.innerHTML = '';
+    $(head).style.display = items && items.length ? 'block' : 'none';
+    (items || []).forEach(function (it, k) { el.appendChild(row(it, (offset || 0) + k, it.id === onId, kind)); });
+  }
+  function show(s) {
+    if (!s || s.error) { err(s && s.error); return; }
+    err('');
+    $('conn').textContent = 'conectat';
+    $('title').textContent = s.title || 'Nimic nu cântă';
+    $('artist').textContent = s.title ? (s.channel || '') + (s.parts > 1 ? '  ·  mix, partea ' + s.part + '/' + s.parts : '') : 'Caută o piesă mai jos';
+    var src = thumb(s.id); if ($('img').getAttribute('src') !== src) { $('img').style.visibility = 'visible'; $('img').setAttribute('src', src); }
+    $('pos').textContent = mmss(s.pos); $('dur').textContent = s.dur ? mmss(s.dur) : '--:--';
+    $('fill').style.width = (s.dur ? Math.min(100, 100 * s.pos / s.dur) : 0) + '%';
+    $('play').innerHTML = s.playing ? '&#10074;&#10074;' : '&#9654;';
+    $('line').textContent = s.line || '';
+    var key = JSON.stringify([s.results, s.queue, s.id, s.qi]);
+    if (key !== last) {
+      last = key;
+      list($('res'), 'rh', s.results, s.id, 'play', 0);
+      list($('up'), 'uh', s.queue, null, 'queue', (s.qi || 0) + 1);
+    }
+  }
+  function poll() {
+    api('GET', '/api/state').then(show, function (e) { $('conn').textContent = 'fără legătură'; err(e.message); }).then(function () { setTimeout(poll, 1500); });
+  }
+  function send(o) {
+    if (busy) return; busy = true;
+    api('POST', '/api/do', o).then(function () { err(''); setTimeout(function () { api('GET', '/api/state').then(show, function () {}); }, 400); }, function (e) { err(e.message); })
+      .then(function () { busy = false; });
+  }
+  $('prev').onclick = function () { send({ do: 'prev' }); };
+  $('next').onclick = function () { send({ do: 'next' }); };
+  $('play').onclick = function () { send({ do: 'pause' }); };
+  $('f').onsubmit = function (e) { e.preventDefault(); var q = $('q').value.trim(); if (q) { send({ do: 'search', q: q }); $('q').blur(); } };
+  if (!token) { err('Scanează codul QR de pe ecranul mașinii (MEDIA YOUTUBE → TELEFON).'); return; }
+  poll();
+})();
+</script>
+</body>
+</html>

@@ -15,6 +15,7 @@ var audioTest = require('./audio_test');
 var ytUi = require('./yt_ui');
 var wheel = require('./wheel');
 var volume = require('./volume');
+var qr = require('./qr');
 
 // the test picture of the ytp-player tool (mgu-render draws it; the software path draws a black box)
 var VIDEO_ID = 1, VIDEO_PATH = '/dev/shm/mgu-video-ytplayer';
@@ -24,6 +25,7 @@ var YT_VIDEO_ID = 2;
 // the song's picture (YouTube's thumbnail, 320x180 RGBA from ytp-player 0.14.0+)
 var THUMB_ID = 3, THUMB_W = 320, THUMB_H = 180;
 var CTRL = { prev: 860, play: 1070, next: 1280, y: 400 };
+var PHONE_BTN = { x: 60, y: 430, w: 250, h: 62 };
 // media player only: no video download, no picture (set true to bring the video back)
 var VIDEO_ON = false;
 rec.setVideo(YT_VIDEO_ID, '/dev/shm/mgu-video-ridetube');
@@ -197,6 +199,10 @@ mgu.run({
         var i = ui.tapResults(x, y);
         if (i >= 0) { viewAt = Date.now(); playIndex(i, true); }
       }
+      else if (view === 'phone') { view = 'player'; viewAt = Date.now(); }
+      else if (view === 'player' && !VIDEO_ON && x >= PHONE_BTN.x && x <= PHONE_BTN.x + PHONE_BTN.w && y >= PHONE_BTN.y && y <= PHONE_BTN.y + PHONE_BTN.h) {
+        view = 'phone'; viewAt = Date.now(); remoteSwitch(true);
+      }
       else if (view === 'player' && !VIDEO_ON) {
         // the three round buttons of the now-playing screen
         var bx = [CTRL.prev, CTRL.play, CTRL.next];
@@ -337,7 +343,13 @@ mgu.run({
       // small line: place in the list, gear
       var spd = (typeof d.speed === 'number') ? Math.round(d.speed) + ' km/h' : '-- km/h';
       c.text((qi >= 0 ? (qi + 1) + ' / ' + queue.length + '    ' : '') + spd + '    ' + (d.stage || ''), px, 400, 26, '#aab7c4', { literal: true });
-      if (!playerStatus()) c.text('Componenta YT Player video nu ruleaza (Store > Outils)', px, 450, 24, '#f39c12', { literal: true });
+      // the phone remote's button (green while it is on)
+      var ron = remoteState && remoteState.on;
+      c.roundRect(PHONE_BTN.x, PHONE_BTN.y, PHONE_BTN.w, PHONE_BTN.h, PHONE_BTN.h / 2, ron ? '#1f8b4c' : '#ffffff1f');
+      c.roundRect(PHONE_BTN.x + 24, PHONE_BTN.y + 13, 22, 36, 5, '#ffffff');
+      c.roundRect(PHONE_BTN.x + 27, PHONE_BTN.y + 17, 16, 24, 2, ron ? '#1f8b4c' : '#3a3f58');
+      c.text('TELEFON', PHONE_BTN.x + 60, PHONE_BTN.y + 42, 28, '#ffffff', { literal: true });
+      if (!playerStatus()) c.text('Componenta YT Player video nu ruleaza (Store > Outils)', px + 280, 470, 20, '#f39c12', { literal: true });
     }
 
     var last = null;
@@ -345,15 +357,73 @@ mgu.run({
 
     // the logic runs every second whether the app is on screen or not (ctx.loop only runs while it is shown):
     // a finished download starts playing, the next song follows, keys work from any screen of the car
+    // ---- phone remote (ytp-player 0.17.0+): the switch, what the phone sees, what it asks ----
+    var remoteState = null, remoteAct = 0;
+    function remoteSwitch(on) {
+      try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-remote-on.json'), JSON.stringify({ on: !!on, t: Date.now() })); } catch (e) { audio.log('telefon: ' + e.message); }
+    }
+    function remoteTick() {
+      try { remoteState = JSON.parse(fs.readFileSync('/run/ytp-player/remote.json', 'utf8')); } catch (e) { remoteState = null; }
+      if (!remoteState || !remoteState.on) return;
+      // what the phone page shows (only while the remote is on: the car's flash)
+      var partOff = 0;
+      if (now && now.parts && now.part > 1) for (var k = 0; k < now.part - 1; k++) partOff += (+now.partSecs[k] || 0);
+      var mine = function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration }; };
+      try {
+        fs.writeFileSync(path.join(ctx.dataDir, 'yt-now.json'), JSON.stringify({
+          id: now && now.id, title: now && now.title, channel: now && (now.channel || now.artist), pos: partOff + (audio.position() || 0) / 1000,
+          dur: (now && +now.duration) || 0, playing: /STATE_PLAY/.test(audio.state()) && !audio.isMuted(), line: ytLine,
+          part: now && now.part, parts: now && now.parts, qi: qi, results: results.slice(0, 20).map(mine),
+          queue: queue.slice(qi + 1, qi + 11).map(mine), t: Date.now()
+        }));
+      } catch (e) { /* next second */ }
+      // what the phone asked
+      var a = null;
+      try { a = JSON.parse(fs.readFileSync(path.join(ctx.dataDir, 'yt-remote.json'), 'utf8')); } catch (e) { return; }
+      if (!a || !a.t || a.t <= remoteAct) return;
+      if (!remoteAct) { remoteAct = a.t; if (Date.now() - a.t > 5000) return; }   // an old one from before this start
+      remoteAct = a.t;
+      audio.log('telefon: ' + a.do + (a.q ? ' "' + a.q + '"' : a.i != null ? ' ' + a.i : ''));
+      if (a.do === 'search' && typeof a.q === 'string' && a.q) { results = []; request('search', a.q.slice(0, 200)); if (view !== 'phone') { view = 'results'; page = 0; } }
+      else if (a.do === 'play' && results[a.i] && (!a.id || results[a.i].id === a.id)) playIndex(a.i, true);
+      else if (a.do === 'queue' && queue[a.i] && (!a.id || queue[a.i].id === a.id)) playIndex(a.i);
+      else if (a.do === 'next' && queue.length) playIndex(qi + 1);
+      else if (a.do === 'prev' && queue.length) playIndex(qi - 1);
+      else if (a.do === 'pause') togglePause();
+    }
+    function drawPhone(c) {
+      c.gradientRect(0, 0, W, H, [[0, '#3b1d33'], [0.55, '#1e2238'], [1, '#14303a']]);
+      var r = remoteState, url = r && r.on && r.urls && r.urls[0] && r.token ? r.urls[0] + '#' + r.token : null;
+      if (url) {
+        var side = qr.draw(c, url, 70, 40, 11);
+        c.text('Telefonul ca telecomanda', 560, 110, 46, '#ffffff', { literal: true });
+        c.text('Scaneaza codul cu camera telefonului', 560, 170, 32, '#d5d8e0', { literal: true });
+        c.text('Cauti cu tastatura telefonului, alegi piesa, canta in masina.', 560, 220, 26, '#aab7c4', { literal: true });
+        c.text('Merge pe telefonul care da internet masinii (hotspot sau cablu)', 560, 280, 24, '#aab7c4', { literal: true });
+        c.text('sau pe un telefon conectat la Wi-Fi-ul masinii.', 560, 312, 24, '#aab7c4', { literal: true });
+        c.text(fit(c, url.split('#')[0], 900, 26), 560, 372, 26, '#ffd23f', { literal: true });
+        if (r.error) c.text(fit(c, 'Eroare: ' + r.error, 960, 22), 560, 410, 22, '#f39c12', { literal: true });
+        c.text('Atinge ecranul ca sa revii. Se opreste singura dupa o ora fara folosire.', 560, 470, 22, '#8a93ad', { literal: true });
+        void side;
+      } else {
+        c.text('Telefonul ca telecomanda', 80, 120, 46, '#ffffff', { literal: true });
+        c.text(r && r.error ? 'Eroare: ' + r.error : (r && r.on ? 'Pornesc... (masina are nevoie de internet de la telefon sau Wi-Fi)' : 'Pornesc... (componenta YT Player video 0.17.0+)'), 80, 190, 28, '#d5d8e0', { literal: true });
+        c.text('Atinge ecranul ca sa revii.', 80, 470, 22, '#8a93ad', { literal: true });
+      }
+    }
+
     function logicTick() {
       try {
         var d = car ? car.data() : {};
         var ok = !(parked ? parked.moving() : true) && d.stage === 'P';
         ytLast = Date.now(); if (ytReq) ytWatch(playerStatus()); autoNext();
-        var vid = VIDEO_ON && now && playingId && now.id === playingId;
-        fs.writeFileSync(path.join(ctx.dataDir, 'yt-video.json'), JSON.stringify(vid ? {
-          id: now.id, pos: audio.position(), at: Date.now(), playing: /STATE_PLAY/.test(audio.state()) && !audio.isMuted(), show: ok && page === 0 && view === 'player'
-        } : { at: Date.now() }));
+        if (VIDEO_ON) {   // (the car's flash: written only while the video is on)
+          var vid = now && playingId && now.id === playingId;
+          fs.writeFileSync(path.join(ctx.dataDir, 'yt-video.json'), JSON.stringify(vid ? {
+            id: now.id, pos: audio.position(), at: Date.now(), playing: /STATE_PLAY/.test(audio.state()) && !audio.isMuted(), show: ok && page === 0 && view === 'player'
+          } : { at: Date.now() }));
+        }
+        remoteTick();
       } catch (e) { /* next second */ }
     }
     setInterval(logicTick, 1000);
@@ -372,6 +442,8 @@ mgu.run({
         ui.drawKeys(c, ytLine);
       } else if (page === 0 && view === 'results') {
         ui.drawResults(c, results, now && now.id, ytLine);
+      } else if (page === 0 && view === 'phone') {
+        drawPhone(c);
       } else if (page === 0 && !VIDEO_ON) {
         drawNowPlaying(c, d);
       } else if (page === 0) {
@@ -409,7 +481,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.22.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.23.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
