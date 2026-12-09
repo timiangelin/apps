@@ -233,7 +233,7 @@ mgu.run({
       }
       else if (f.state === 'gata' && f.op === 'search') { ytLine = f.results.length + ' rezultate'; if (!results.length) results = f.results.map(function (r) { return { id: r.id, title: ytUi.clean(r.title), channel: ytUi.clean(r.channel), duration: r.duration }; }); }
       else if (f.state === 'gata') {
-        ytLine = (f.acodec || '?') + ' ' + (f.abr ? Math.round(f.abr) + ' kbps' : '') + ' ' + (f.asr ? f.asr + ' Hz' : '') + (f.prefetched ? '   ·   descarcata in avans' : (f.secs ? '   ·   descarcata in ' + f.secs + ' s' : ''));
+        ytLine = (f.acodec || '?') + ' ' + (f.abr ? Math.round(f.abr) + ' kbps' : '') + ' ' + (f.asr ? f.asr + ' Hz' : '') + (f.prefetched ? '   ·   descarcata in avans' : (f.secs ? '   ·   descarcata in ' + f.secs + ' s' : '')) + (f.parts > 1 ? '   ·   mix: partea ' + (f.part || 1) + ' / ' + f.parts : '');
         if (ytPlayed !== ytReq) {
           ytPlayed = ytReq; skipRun = 0; botRetry = 0;
           // the car's player and the cluster get the short song name and the artist (ytp-player 0.15.0+), the screen keeps the full title
@@ -241,7 +241,11 @@ mgu.run({
           var shown = { title: ytUi.clean(meta.title), channel: ytUi.clean(meta.artist) };
           if (!now) now = { id: meta.id, title: shown.title, channel: shown.channel };
           wasPlaying = false; playedMs = 0; playStart = Date.now();
-          meta.next = queue.slice(qi + 1, qi + 6).map(function (x) { return { id: x.id, title: x.title, artist: x.channel }; });
+          // a long mix in parts (ytp-player 0.16.0+): which part plays, and their lengths
+          if (f.parts > 1 && now && now.id === meta.id) { now.parts = f.parts; now.part = f.part || 1; now.partSecs = f.partSecs || []; }
+          else if (now) { now.parts = 0; now.part = 0; }
+          // while more parts follow, the car's player gets no next songs (it would move on to them by itself)
+          meta.next = now && now.parts && now.part < now.parts ? [] : queue.slice(qi + 1, qi + 6).map(function (x) { return { id: x.id, title: x.title, artist: x.channel }; });
           audio.playPath(f.file, meta); playingId = meta.id;
           // the next song of the queue is downloaded beforehand (ytp-player 0.11.0+), so it starts at once
           var nx = queue.length > 1 ? queue[(qi + 1) % queue.length] : null;
@@ -262,11 +266,13 @@ mgu.run({
       if (playing) wasPlaying = true;
       var busy = ytReq && ytPlayed !== ytReq;              // a fetch in flight
       if (busy || t - playStart < 15000) return;
-      var dur = (now && +now.duration) || 0;
+      var inParts = now && now.parts && now.part;
+      var dur = inParts ? (+now.partSecs[now.part - 1] || 0) : ((now && +now.duration) || 0);
       var nearEnd = dur ? playedMs >= (dur - 8) * 1000 : playedMs >= 60000;
       if (wasPlaying && nearEnd && /STATE_STOP/.test(st) && queue.length && t - endedAt > 5000) {
         endedAt = t; wasPlaying = false;
-        playIndex(qi + 1);
+        if (inParts && now.part < now.parts) request('part', now.id + '#p' + (now.part + 1));   // the mix goes on
+        else playIndex(qi + 1);
       }
     }
 
@@ -306,7 +312,9 @@ mgu.run({
       }
       if (ytLine) c.text(fit(c, ytLine, tw, 22), tx, 205, 22, '#f5b041', { literal: true });
       // time bar
-      var dur = ((now && +now.duration) || 0) * 1000, pos = Math.min(audio.position() || 0, dur || Infinity);
+      var partOff = 0;
+      if (now && now.parts && now.part > 1) for (var pk = 0; pk < now.part - 1; pk++) partOff += (+now.partSecs[pk] || 0) * 1000;
+      var dur = ((now && +now.duration) || 0) * 1000, pos = Math.min(partOff + (audio.position() || 0), dur || Infinity);
       var bx = tx + 90, bw = tw - 200, by = 262;
       c.text(mmss(pos), tx, by + 10, 28, '#ffffff', { literal: true });
       c.text(dur ? '-' + mmss(dur - pos) : '--:--', tx + tw, by + 10, 28, '#ffffff', { literal: true, align: 'right' });
@@ -401,7 +409,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.21.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.22.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {

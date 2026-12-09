@@ -72,8 +72,13 @@ JOBS = _queue.PriorityQueue()
 _seq = [0]
 
 
+URGENT = [0]   # searches and plays waiting (a part being fetched gives way to them)
+
+
 def put(prio, j):
     _seq[0] += 1
+    if j.get('op') not in ('info', 'parts'):
+        URGENT[0] += 1
     JOBS.put((prio, _seq[0], j))
 
 
@@ -155,6 +160,256 @@ def do_info(j):
         pass
 
 
+# --- long clips in parts: a mix starts after its first minutes, the rest follows while it plays ---
+# YouTube's AAC (format 140) is a fragmented MP4: ftyp, moov, sidx (each fragment's size and length), then
+# moof/mdat fragments. A part is ftyp + moov (lengths set to the part's) + some fragments, their decode times
+# moved to start at 0: a file of its own that the car's player plays like any other.
+import struct as _st
+
+PART_FIRST_S = 150      # the first part: short, so the mix starts soon
+PART_S = 600            # the others
+PART_MIN_CLIP_S = 900   # clips shorter than this are fetched whole
+
+
+def _boxes(b, start, end):
+    i = start
+    while i + 8 <= end:
+        size, typ = _st.unpack('>I4s', b[i:i + 8])
+        hdr = 8
+        if size == 1:
+            size = _st.unpack('>Q', b[i + 8:i + 16])[0]
+            hdr = 16
+        elif size == 0:
+            size = end - i
+        if size < hdr or i + size > end:
+            break
+        yield i, size, typ, hdr
+        i += size
+
+
+def _box(typ, payload):
+    return _st.pack('>I4s', 8 + len(payload), typ) + payload
+
+
+def parse_head(rng):
+    """(ftyp bytes, moov bytes, [(offset, size, ticks)...], timescale) from the start of the file."""
+    have = rng(0, 131071)
+    while True:
+        found = {}
+        for i, s, t, h in _boxes(have, 0, len(have)):
+            found[t] = (i, s, h)
+        if b'sidx' in found or len(have) > 4 * 1024 * 1024:
+            break
+        have += rng(len(have), len(have) + 262143)
+    if b'ftyp' not in found or b'moov' not in found or b'sidx' not in found:
+        raise ValueError('no ftyp/moov/sidx')
+    i, s, h = found[b'sidx']
+    if i + s > len(have):
+        have += rng(len(have), i + s - 1)
+    p = i + h
+    ver = have[p]
+    ts = _st.unpack('>I', have[p + 8:p + 12])[0]
+    if ver == 0:
+        first_off = _st.unpack('>I', have[p + 16:p + 20])[0]
+        q = p + 20
+    else:
+        first_off = _st.unpack('>Q', have[p + 20:p + 28])[0]
+        q = p + 28
+    count = _st.unpack('>H', have[q + 2:q + 4])[0]
+    q += 4
+    off = i + s + first_off
+    refs = []
+    for k in range(count):
+        a, dur = _st.unpack('>II', have[q + 12 * k:q + 12 * k + 8])
+        size = a & 0x7fffffff
+        refs.append((off, size, dur))
+        off += size
+    fi, fs, _ = found[b'ftyp']
+    mi, ms, _ = found[b'moov']
+    return have[fi:fi + fs], have[mi:mi + ms], refs, ts
+
+
+def plan(refs, ts, first_s=PART_FIRST_S, part_s=PART_S):
+    """[(first ref, last ref + 1, seconds)...] cut at fragment edges."""
+    out, k, n = [], 0, len(refs)
+    while k < n:
+        want = first_s if not out else part_s
+        j, ticks = k, 0
+        while j < n and (ticks < want * ts or j == k):
+            ticks += refs[j][2]
+            j += 1
+        if n - j <= 2:            # a tail of a fragment or two joins this part
+            while j < n:
+                ticks += refs[j][2]
+                j += 1
+        out.append((k, j, ticks / float(ts)))
+        k = j
+    return out
+
+
+def moov_for(moov, secs):
+    """moov with every duration set to secs."""
+    b = bytearray(moov)
+    movie_ts = [1000]
+
+    def walk(start, end):
+        for i, s, t, h in _boxes(b, start, end):
+            p = i + h
+            if t in (b'trak', b'mdia', b'mvex'):
+                walk(p, i + s)
+            elif t == b'mvhd':
+                v = b[p]
+                if v == 1:
+                    movie_ts[0] = _st.unpack('>I', b[p + 20:p + 24])[0]
+                    _st.pack_into('>Q', b, p + 24, int(secs * movie_ts[0]))
+                else:
+                    movie_ts[0] = _st.unpack('>I', b[p + 12:p + 16])[0]
+                    _st.pack_into('>I', b, p + 16, int(secs * movie_ts[0]))
+            elif t == b'tkhd':
+                v = b[p]
+                if v == 1:
+                    _st.pack_into('>Q', b, p + 28, int(secs * movie_ts[0]))
+                else:
+                    _st.pack_into('>I', b, p + 20, int(secs * movie_ts[0]))
+            elif t == b'mdhd':
+                v = b[p]
+                if v == 1:
+                    mts = _st.unpack('>I', b[p + 20:p + 24])[0]
+                    _st.pack_into('>Q', b, p + 24, int(secs * mts))
+                else:
+                    mts = _st.unpack('>I', b[p + 12:p + 16])[0]
+                    _st.pack_into('>I', b, p + 16, int(secs * mts))
+            elif t == b'mehd':
+                v = b[p]
+                if v == 1:
+                    _st.pack_into('>Q', b, p + 4, int(secs * movie_ts[0]))
+                else:
+                    _st.pack_into('>I', b, p + 4, int(secs * movie_ts[0]))
+
+    walk(8, len(b))
+    return bytes(b)
+
+
+def rebase(frags, base=None):
+    """The fragments' tfdt decode times moved so the first is 0; returns (bytes, base)."""
+    b = bytearray(frags)
+    for i, s, t, h in _boxes(b, 0, len(b)):
+        if t != b'moof':
+            continue
+        for ti, ts_, tt, th in _boxes(b, i + h, i + s):
+            if tt != b'traf':
+                continue
+            for di, ds, dt, dh in _boxes(b, ti + th, ti + ts_):
+                if dt != b'tfdt':
+                    continue
+                p = di + dh
+                if b[p] == 1:
+                    v = _st.unpack('>Q', b[p + 4:p + 12])[0]
+                    if base is None:
+                        base = v
+                    _st.pack_into('>Q', b, p + 4, max(0, v - base))
+                else:
+                    v = _st.unpack('>I', b[p + 4:p + 8])[0]
+                    if base is None:
+                        base = v
+                    _st.pack_into('>I', b, p + 4, max(0, v - base))
+    return bytes(b), base
+
+
+def write_part(path, ftyp, moov, refs, ts, part, rng, title, artist, cover, cancel=None):
+    k, j, secs = part
+    start, end = refs[k][0], refs[j - 1][0] + refs[j - 1][1]
+    chunks, at = [], start
+    while at < end:
+        if cancel and cancel():
+            raise Cancel()
+        stop = min(end, at + 2 * 1024 * 1024)
+        chunks.append(rng(at, stop - 1))
+        at = stop
+    frags, _ = rebase(b''.join(chunks))
+    tmp = path + '.part'
+    with open(tmp, 'wb') as f:
+        f.write(ftyp + moov_for(moov, secs) + frags)
+    try:
+        import io, contextlib
+        with contextlib.redirect_stdout(io.StringIO()):
+            TAGMOD['main'](tmp, title, artist, cover)
+    except BaseException:  # noqa: BLE001 - untagged still plays
+        pass
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+    return secs
+
+
+STOP_PARTS = {'keep': None}   # parts of other clips stop (the person chose another song)
+
+
+def ranger(ydl, url, headers):
+    from yt_dlp.networking import Request
+
+    def rng(a, b):
+        h = dict(headers or {})
+        h['Range'] = 'bytes=%d-%d' % (a, b)
+        r = ydl.urlopen(Request(url, headers=h))
+        return r.read()
+    return rng
+
+
+def start_parts(ydl, j, pre):
+    """Part 1 now (done event), the others queued; False to fetch the clip whole instead."""
+    vid = pre.get('id')
+    try:
+        rng = ranger(ydl, pre['url'], pre.get('http_headers'))
+        ftyp, moov, refs, ts = parse_head(rng)
+        pl = plan(refs, ts)
+    except Exception as e:  # noqa: BLE001 - not a fragmented file: whole
+        emit(ev='log', job=j['job'], line='[ytp] fara parti (%s): descarc tot' % (str(e)[:120]))
+        return False
+    if len(pl) < 2:
+        return False
+    song, artist = clean_title(pre.get('title'), pre.get('channel') or pre.get('uploader'))
+    cover = cover_of(ydl, vid)
+    ctx = {'vid': vid, 'dir': j['dir'], 'ftyp': ftyp, 'moov': moov, 'refs': refs, 'ts': ts, 'plan': pl,
+           'url': pre['url'], 'headers': pre.get('http_headers'), 'song': song, 'artist': artist, 'cover': cover}
+    STOP_PARTS['keep'] = vid
+    emit(ev='log', job=j['job'], line='[ytp] mix lung: %d parti, prima de %d s' % (len(pl), pl[0][2]))
+    path = '%s/%s.p1.m4a' % (j['dir'], vid)
+    write_part(path, ftyp, moov, refs, ts, pl[0], rng, song[:200], artist[:120], cover, lambda: CANCEL.is_set())
+    secs = [round(x[2], 2) for x in pl]
+    emit(ev='done', job=j['job'], filepath=path, title=pre.get('title'), acodec=pre.get('acodec'), abr=pre.get('abr'),
+         asr=pre.get('asr'), ext='m4a', channel=pre.get('channel') or pre.get('uploader'), duration=pre.get('duration'),
+         id=vid, tag='parti ' + str(len(pl)) + (' + coperta' if cover else ''), song=song, artist=artist,
+         parts=len(pl), part=1, partSecs=secs)
+    put(3, {'op': 'parts', 'job': 0, 'ctx': ctx, 'k': 2})
+    return True
+
+
+def do_parts(j):
+    c, k = j['ctx'], j['k']
+    if STOP_PARTS['keep'] != c['vid']:
+        return
+    path = '%s/%s.p%d.m4a' % (c['dir'], c['vid'], k)
+    stop = lambda: STOP_PARTS['keep'] != c['vid'] or URGENT[0] > 0  # noqa: E731
+    try:
+        with yt_dlp.YoutubeDL(params(0)) as ydl:
+            write_part(path, c['ftyp'], c['moov'], c['refs'], c['ts'], c['plan'][k - 1], ranger(ydl, c['url'], c['headers']),
+                       c['song'][:200], c['artist'][:120], c['cover'], stop)
+    except Cancel:
+        if STOP_PARTS['keep'] == c['vid']:
+            put(3, j)          # a song was asked meanwhile: this part again after it
+        return
+    except Exception as e:  # noqa: BLE001
+        j['tries'] = j.get('tries', 0) + 1
+        emit(ev='partfail', vid=c['vid'], k=k, error=str(e)[:200], tries=j['tries'])
+        if j['tries'] < 5 and STOP_PARTS['keep'] == c['vid']:
+            time.sleep(min(30, 3 * j['tries']))
+            put(3, j)
+        return
+    emit(ev='part', vid=c['vid'], k=k, path=path, parts=len(c['plan']))
+    if k < len(c['plan']):
+        put(3, {'op': 'parts', 'job': 0, 'ctx': c, 'k': k + 1})
+
+
 def do_play(j):
     q = j['q']
     vid = vid_of(q)
@@ -175,9 +430,16 @@ def do_play(j):
     with yt_dlp.YoutubeDL(params(j['job'], client, j['dir'], hook)) as ydl:
         if ent and ent[2] == client and time.time() - ent[0] < INFO_MAX_S:
             emit(ev='log', job=j['job'], line='[ytp] gasit deja din cautare: doar descarc')
-            info = ydl.process_ie_result(copy.deepcopy(ent[1]), download=True)
+            pre = copy.deepcopy(ent[1])
         else:
-            info = ydl.extract_info(q, download=True)
+            pre = ydl.extract_info(q, download=False)
+        if CANCEL.is_set():
+            raise Cancel()
+        # a long mix: in parts, the first one short (it plays while the rest comes)
+        if pre and (pre.get('duration') or 0) >= PART_MIN_CLIP_S and pre.get('url') and not j.get('whole'):
+            if start_parts(ydl, j, pre):
+                return
+        info = ydl.process_ie_result(pre, download=True)
         cover = cover_of(ydl, info.get('id') or vid) if info and not CANCEL.is_set() else None
     if CANCEL.is_set():
         raise Cancel()
@@ -209,6 +471,10 @@ def run():
             # the priority queue hands out searches and plays first: a look-up runs only when none waits
             do_info(j)
             continue
+        if j['op'] == 'parts':
+            do_parts(j)
+            continue
+        URGENT[0] -= 1
         CANCEL.clear()
         CUR['job'] = j['job']
         try:
@@ -231,6 +497,9 @@ for raw in sys.stdin:
     try:
         j = json.loads(raw)
     except ValueError:
+        continue
+    if j.get('op') == 'stopparts':
+        STOP_PARTS['keep'] = j.get('keep')
         continue
     if j.get('op') == 'cancel':
         if CUR['job'] == j.get('job'):
