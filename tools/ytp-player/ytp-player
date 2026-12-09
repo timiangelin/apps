@@ -223,6 +223,9 @@ var WRAP = [
   'sys.exit(yt_dlp.main(sys.argv[2:]))'
 ].join('\n') + '\n';
 
+// tagm4a.py: iTunes tags (title / artist) written into the downloaded m4a, so the car shows them like a USB file
+var TAG = "# tagm4a.py <file.m4a> <title> <artist>: writes iTunes tags (moov/udta/meta/ilst \u00a9nam \u00a9ART) in place.\n# Works for plain MP4 (shifts stco/co64 when mdat follows moov) and fragmented / DASH m4a (moof offsets are\n# relative to their moof; sidx offsets are relative to sidx, both untouched by growing moov).\nimport struct, sys\n\ndef boxes(b, start, end):\n    i = start\n    while i + 8 <= end:\n        size, typ = struct.unpack('>I4s', b[i:i + 8]); hdr = 8\n        if size == 1: size = struct.unpack('>Q', b[i + 8:i + 16])[0]; hdr = 16\n        elif size == 0: size = end - i\n        if size < hdr or i + size > end: break\n        yield i, size, typ, hdr\n        i += size\n\ndef box(typ, payload): return struct.pack('>I4s', 8 + len(payload), typ) + payload\n\ndef ilst(title, artist):\n    def item(code, text):\n        data = box(b'data', struct.pack('>II', 1, 0) + text.encode('utf-8'))\n        return box(code, data)\n    return box(b'ilst', item(b'\\xa9nam', title) + item(b'\\xa9ART', artist) + item(b'\\xa9alb', 'YouTube'))\n\ndef meta(title, artist):\n    hdlr = box(b'hdlr', struct.pack('>I', 0) + struct.pack('>I', 0) + b'mdir' + b'appl' + b'\\0' * 8 + b'\\0')\n    return box(b'meta', struct.pack('>I', 0) + hdlr + ilst(title, artist))\n\ndef main(path, title, artist):\n    b = bytearray(open(path, 'rb').read())\n    top = list(boxes(b, 0, len(b)))\n    moov = [x for x in top if x[2] == b'moov']\n    if not moov: raise SystemExit('no moov')\n    mi, ms, _, mh = moov[0]\n    mdat_after = any(x[2] == b'mdat' and x[0] > mi for x in top)\n    # drop an existing udta, build the new one\n    body = bytearray()\n    for i, s, t, h in boxes(b, mi + mh, mi + ms):\n        if t != b'udta': body += b[i:i + s]\n    body += box(b'udta', meta(title, artist))\n    new_moov = bytearray(box(b'moov', bytes(body)))\n    delta = len(new_moov) - ms\n    if delta and mdat_after:\n        # shift chunk offsets inside the new moov\n        def walk(start, end):\n            for i, s, t, h in boxes(new_moov, start, end):\n                if t in (b'trak', b'mdia', b'minf', b'stbl'): walk(i + h, i + s)\n                elif t == b'stco':\n                    n = struct.unpack('>I', new_moov[i + h + 4:i + h + 8])[0]\n                    for k in range(n):\n                        o = i + h + 8 + 4 * k\n                        struct.pack_into('>I', new_moov, o, struct.unpack('>I', new_moov[o:o + 4])[0] + delta)\n                elif t == b'co64':\n                    n = struct.unpack('>I', new_moov[i + h + 4:i + h + 8])[0]\n                    for k in range(n):\n                        o = i + h + 8 + 8 * k\n                        struct.pack_into('>Q', new_moov, o, struct.unpack('>Q', new_moov[o:o + 8])[0] + delta)\n        walk(8, len(new_moov))\n    out = b[:mi] + new_moov + b[mi + ms:]\n    tmp = path + '.tag'\n    open(tmp, 'wb').write(out)\n    import os; os.replace(tmp, path)\n    print('TAGGED %d' % delta)\n\nif __name__ == '__main__':\n    main(sys.argv[1], sys.argv[2], sys.argv[3])\n";
+
 function setFetch(o) { fetch = o; }
 
 function startFetch(req, uid, gid) {
@@ -294,6 +297,13 @@ function startFetch(req, uid, gid) {
     child = null;
     if (f.op === 'search') { f.state = f.results.length ? 'gata' : 'eroare'; if (!f.results.length) f.error = 'niciun rezultat (cod ' + code + ')'; return; }
     if (f.file && fs.existsSync(f.file)) {
+      if (/\.(m4a|mp4)$/.test(f.file)) {
+        try {
+          fs.writeFileSync('/run/ytp-player/tagm4a.py', TAG, { mode: 420 });
+          f.tag = cp.execFileSync(tools.python, ['-I', '/run/ytp-player/tagm4a.py', f.file, String(f.title || '').slice(0, 200), String(f.channel || '').slice(0, 120)],
+            { timeout: 20000, encoding: 'utf8' }).trim();
+        } catch (e) { f.tag = 'eroare ' + (e.message || e).toString().slice(0, 200); }
+      }
       try { fs.chmodSync(f.file, 420); f.size = fs.statSync(f.file).size; } catch (e) { /* */ }
       f.state = 'gata';
     } else { f.state = 'eroare'; f.error = 'yt-dlp a iesit cu ' + code; }
@@ -321,6 +331,6 @@ function pollRequest() {
 setInterval(pollRequest, 1000);
 
 setInterval(function () {
-  status({ version: '0.7.2', tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.8.0', tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });

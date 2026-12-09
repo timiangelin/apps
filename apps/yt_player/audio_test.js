@@ -62,6 +62,7 @@ function waitAvailable(ctx, p, ms) {
 
 function create(ctx) {
   var px = null, am = null, lines = [], files = ['/dev/shm/ytp-test.mp3', '/dev/shm/ytp-test.flac'], next = 0, busy = false;
+  var onKey = null;
   var muted = null, cur = null, playedMs = 0, lastT = 0;
   var state = '-', path = '-', err = '-', conns = [], connsTxt = '-', sources = [], sinks = [];
   function add(s) { lines.push(new Date().toISOString().slice(11, 19) + ' ' + s); if (lines.length > 30) lines.shift(); ctx.log.info('AUDIO ' + s); }
@@ -124,6 +125,8 @@ function create(ctx) {
       try { ctx.signals.on(p, 'playerState', function (v) { tick(); state = short(v); }, ctx.log); } catch (e) { add('playerState: ' + e.message); }
       try { ctx.signals.on(p, 'currentItemPath', function (v) { path = short(v); }, ctx.log); } catch (e) { /* */ }
       try { ctx.signals.on(p, 'currentItemMetadata', function (v) { add('metadata player: ' + short(v, 300)); }, ctx.log); } catch (e) { /* */ }
+      // the steering wheel / iDrive media keys arrive here when our source plays
+      try { ctx.signals.on(p, 'buttonEventForward', function (v) { add('buton volan: ' + short(v, 120)); if (onKey) onKey(v); }, ctx.log); } catch (e) { add('buttonEventForward: ' + e.message); }
       try { ctx.signals.on(p, 'playbackErrorEvent', function (v) { err = short(v); add('playbackError ' + err); }, ctx.log); } catch (e) { /* */ }
       try { ctx.signals.onAvailable(p, function (a) { add('player ' + (a ? 'disponibil' : 'INDISPONIBIL')); }); } catch (e) { /* */ }
       return p;
@@ -292,6 +295,7 @@ function create(ctx) {
     play: play,
     playPath: playPath,
     button: button,
+    onKey: function (fn) { onKey = fn; getProxy().catch(function () {}); },
     isMuted: isMuted,
     state: function () { return state; },
     catalogNotes: catalog.notes,
