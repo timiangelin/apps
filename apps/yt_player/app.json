@@ -2,7 +2,7 @@
   "id": "yt_player",
   "title": "YT Player",
   "description": "YouTube in masina: cautare cu tastatura pe ecran, redare prin playerul media BMW, urmatoarea piesa automat.",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "vendor": "timiangelin",
   "loggingId": "OAY1",
   "iconGlyph": "YT",

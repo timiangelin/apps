@@ -233,7 +233,6 @@ function create(ctx) {
     }).then(function (p) {
       add('YouTube: ' + ((meta && meta.title) || f));
       return tryOne(p, f).then(function (res) {
-        if (res !== 'bad') playlist(p, meta);
         add(res === 'bad' ? 'YouTube: playerul nu poate reda fisierul (' + f.split('.').pop() + ')' : 'YouTube: ' + state);
         return res;
       });
