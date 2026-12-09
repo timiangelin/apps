@@ -133,7 +133,7 @@ mgu.run({
     });
 
     // YouTube: ytp-player runs yt-dlp (search, or fetch the audio into the media engine's tmpfs); we play it
-    var ytReq = 0, ytOp = '', ytPlayed = 0, ytLine = '', ytLast = 0;
+    var ytReq = 0, ytOp = '', ytPlayed = 0, ytLine = '', ytLast = 0, ytSkipped = 0, skipRun = 0;
     var results = [], queue = [], qi = -1, now = null, endedAt = 0, wasPlaying = false, playStart = 0, playedMs = 0, lastTick = 0, viewAt = 0;
     function request(op, q) {
       ytReq = Date.now(); ytOp = op;
@@ -165,12 +165,21 @@ mgu.run({
       if (!ytReq) return;
       if (!f || f.t !== ytReq) { ytLine = 'astept componenta YT Player video (0.7.0+)...'; return; }
       if (f.state === 'descarc' || f.state === 'caut') ytLine = (f.op === 'search' ? 'Caut... ' : 'Descarc ' + (now ? now.title : '') + '... ') + ((f.log || []).slice(-1)[0] || '');
-      else if (f.state === 'eroare') ytLine = 'eroare: ' + (f.error || '') + ' ' + ((f.log || []).slice(-1)[0] || '');
+      else if (f.state === 'eroare') {
+        ytLine = 'eroare: ' + (f.error || '') + ' ' + ((f.log || []).slice(-1)[0] || '');
+        // a video YouTube will not give (unavailable, private, age-gated): skip to the next one, at most 5 in a row
+        var why = ((f.log || []).join(' ') + ' ' + (f.error || ''));
+        if (f.op !== 'search' && ytSkipped !== ytReq && skipRun < 5 && queue.length > 1 && /not available|unavailable|private|sign in|confirm your age|removed|copyright/i.test(why)) {
+          ytSkipped = ytReq; skipRun++;
+          audio.log('clip indisponibil, sar la urmatorul');
+          playIndex(qi + 1);
+        }
+      }
       else if (f.state === 'gata' && f.op === 'search') { ytLine = f.results.length + ' rezultate'; if (!results.length) results = f.results.map(function (r) { return { id: r.id, title: ytUi.clean(r.title), channel: ytUi.clean(r.channel), duration: r.duration }; }); }
       else if (f.state === 'gata') {
         ytLine = (f.acodec || '?') + ' ' + (f.abr ? Math.round(f.abr) + ' kbps' : '') + ' ' + (f.asr ? f.asr + ' Hz' : '');
         if (ytPlayed !== ytReq) {
-          ytPlayed = ytReq;
+          ytPlayed = ytReq; skipRun = 0;
           var meta = { id: f.id || (now && now.id), title: f.title || (now && now.title), artist: f.channel || (now && now.channel) };
           var shown = { title: ytUi.clean(meta.title), channel: ytUi.clean(meta.artist) };
           if (!now) now = { id: meta.id, title: shown.title, channel: shown.channel };
@@ -247,7 +256,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.14.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.14.1', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {

@@ -18,6 +18,15 @@ function create(ctx, log) {
   var onKey = null, last = {}, lastFire = 0;
   function direction(txt) {
     var u = txt.toUpperCase();
+    // BMW German enums: TASTE_SKIP_<PLUS|MINUS>_<RECHTS|LINKS>_BETAETIGT = right / left key pressed, KEINE_AKTION = released.
+    // The physical side decides: the right key (>>|) is next, the left key (|<<) previous.
+    if (/KEINE_AKTION|NICHT_BETAETIGT|UNGUELTIG|SIGNALUNGUELTIG/.test(u)) return null;
+    if (/BETAETIGT|GEDRUECKT/.test(u)) {
+      if (/RECHTS/.test(u)) return 'NEXT';
+      if (/LINKS/.test(u)) return 'PREV';
+      if (/PLUS|VOR/.test(u)) return 'NEXT';
+      if (/MINUS|ZURUECK/.test(u)) return 'PREV';
+    }
     if (/RELEASE|IDLE|NOT_?PRESSED|NO_?ACTION|INACTIVE|\bOFF\b|"NONE"|INVALID/.test(u) && !/PRESS(ED)?_?(SHORT|LONG)?"/.test(u.replace(/NOT_?PRESSED/g, ''))) return null;
     if (/NEXT|FORWARD|FWD|RIGHT|\bUP\b|_UP|PLUS|INCREASE/.test(u)) return 'NEXT';
     if (/PREV|BACK|BWD|REW|LEFT|\bDOWN\b|_DOWN|MINUS|DECREASE/.test(u)) return 'PREV';
