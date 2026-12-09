@@ -62,7 +62,7 @@ function waitAvailable(ctx, p, ms) {
 
 function create(ctx) {
   var px = null, am = null, lines = [], files = ['/dev/shm/ytp-test.mp3', '/dev/shm/ytp-test.flac'], next = 0, busy = false;
-  var muted = null;
+  var muted = null, cur = null, playedMs = 0, lastT = 0;
   var state = '-', path = '-', err = '-', conns = [], connsTxt = '-', sources = [], sinks = [];
   function add(s) { lines.push(new Date().toISOString().slice(11, 19) + ' ' + s); if (lines.length > 30) lines.shift(); ctx.log.info('AUDIO ' + s); }
 
@@ -121,7 +121,7 @@ function create(ctx) {
     if (!ctx.signals || !ctx.signals.proxy) return Promise.reject(new Error('signals.proxy lipsa'));
     return ctx.signals.proxy(IFACE, INSTANCE).then(function (p) {
       px = p;
-      try { ctx.signals.on(p, 'playerState', function (v) { state = short(v); }, ctx.log); } catch (e) { add('playerState: ' + e.message); }
+      try { ctx.signals.on(p, 'playerState', function (v) { tick(); state = short(v); }, ctx.log); } catch (e) { add('playerState: ' + e.message); }
       try { ctx.signals.on(p, 'currentItemPath', function (v) { path = short(v); }, ctx.log); } catch (e) { /* */ }
       try { ctx.signals.on(p, 'currentItemMetadata', function (v) { add('metadata player: ' + short(v, 300)); }, ctx.log); } catch (e) { /* */ }
       try { ctx.signals.on(p, 'playbackErrorEvent', function (v) { err = short(v); add('playbackError ' + err); }, ctx.log); } catch (e) { /* */ }
@@ -224,9 +224,11 @@ function create(ctx) {
   getAm().catch(function (e) { connsTxt = 'indisponibil: ' + (e && e.message || e); });
 
   // a fetched YouTube file: connect, playlist (title / artist on the car's screens), then playFile
-  function playPath(f, meta) {
+  function tick() { var t = Date.now(); if (/STATE_PLAY/.test(state) && !muted && lastT) playedMs += t - lastT; lastT = t; }
+  setInterval(tick, 500);
+  function playPath(f, meta, keepTime) {
     if (busy) return Promise.resolve('busy');
-    busy = true; err = '-'; muted = null;
+    busy = true; err = '-'; muted = null; cur = { f: f, meta: meta }; if (!keepTime) playedMs = 0;
     var first = !sources.length && !sinks.length ? loadLists() : Promise.resolve();
     return first.then(connect).then(getProxy).then(function (p) {
       return playlist(p, meta).then(function () { return p; });
@@ -252,32 +254,31 @@ function create(ctx) {
   function changed(before) { return wait(1200).then(function () { return state !== before; }); }
   function button(action) {
     var pause = action === 'PAUSE', before = state;
-    if (!pause && muted) {
-      var mc = muted; muted = null;
-      return getAm().then(function (am) { return ctx.signals.call(am, 'connect', { sourceID: mc.src, sinkID: mc.sink }, 5000); })
-        .then(function (r) { add('PLAY: sunet reconectat ' + short(r, 60)); return 'play'; })
-        .catch(function (e) { add('PLAY reconectare eroare: ' + (e && e.message || e)); return null; });
+    if (pause) {
+      return getProxy().then(function (p) { return sendKey(p, action); }).then(function () { return changed(before); }).then(function (ok) {
+        if (ok && /PAUSE|STOP/.test(state)) { add('PAUSE: buton OK (' + state + ')'); return 'button'; }
+        // the player ignores its key: cut our source's sound (the player keeps running)
+        var c = conns.filter(function (x) { return x.sourceID === 1046; })[0] || conns.filter(function (x) { return x.sinkID === 1024; })[0];
+        if (!c) { add('PAUSE: nu gasesc conexiunea'); return null; }
+        return getAm().then(function (am) { return ctx.signals.call(am, 'disconnect', { mainConnectionID: c.mainConnectionID }, 5000); })
+          .then(function (r) { muted = { src: c.sourceID, sink: c.sinkID, at: playedMs }; add('PAUSE: sunet oprit (' + short(r, 40) + ')'); return 'mute'; });
+      }).catch(function (e) { add('PAUSE eroare: ' + (e && e.message || e)); return null; });
     }
-    return getProxy().then(function (p) {
-      return sendKey(p, action).then(function () { return changed(before); }).then(function (ok) {
-        if (ok) { add(action + ': buton OK (' + state + ')'); return 'button'; }
-        var sp = catalog.playbackSpeed(pause);
-        if (!sp) return null;
-        return ctx.signals.call(p, 'setPlaybackSpeed', sp, 4000).then(function (r) {
-          add(action + ': viteza ' + short(sp, 60) + ' -> ' + short(r, 60));
-          return changed(before);
-        }).then(function (ok2) { return ok2 ? 'speed' : null; }).catch(function (e) { add('viteza eroare: ' + (e && e.message || e)); return null; });
+    // PLAY: reconnect if we cut the sound; if the player is not playing any more, play the file again from where it was
+    var at = muted ? muted.at : playedMs, mc = muted;
+    var step = mc ? getAm().then(function (am) { return ctx.signals.call(am, 'connect', { sourceID: mc.src, sinkID: mc.sink }, 5000); })
+      .then(function (r) { muted = null; add('PLAY: sunet reconectat ' + short(r, 40)); }) : getProxy().then(function (p) { return sendKey(p, 'PLAY'); });
+    return step.then(function () { return wait(1500); }).then(function () {
+      if (/STATE_PLAY/.test(state)) { add('PLAY: OK'); return 'play'; }
+      if (!cur) { add('PLAY: nu am ce relua'); return null; }
+      add('PLAY: reiau piesa de la ' + Math.round(at / 1000) + ' s');
+      return playPath(cur.f, cur.meta, true).then(function () {
+        var ta = catalog.timeArg(at);
+        if (!ta || at < 3000) return;
+        return getProxy().then(function (p) { return ctx.signals.call(p, 'setTime', ta, 4000); })
+          .then(function (r) { add('setTime ' + short(r, 40)); }).catch(function (e) { add('setTime eroare: ' + (e && e.message || e)); });
       });
-    }).then(function (how) {
-      if (how || !pause) { if (!how) add(action + ': stare tot ' + state); return how; }
-      // last resort: cut the audio connection of our source
-      var c = conns.filter(function (x) { return x.sourceID === 1046 || /OAP/i.test(String(x.sourceName || '')); })[0] ||
-              conns.filter(function (x) { return x.sinkID === 1024; })[0];
-      if (!c) { add('PAUSE: nimic nu a mers si nu gasesc conexiunea'); return null; }
-      return getAm().then(function (am) { return ctx.signals.call(am, 'disconnect', { mainConnectionID: c.mainConnectionID }, 5000); })
-        .then(function (r) { muted = { src: c.sourceID, sink: c.sinkID }; add('PAUSE: sunet deconectat (conexiunea ' + c.mainConnectionID + ') ' + short(r, 60)); return 'mute'; })
-        .catch(function (e) { add('PAUSE deconectare eroare: ' + (e && e.message || e)); return null; });
-    });
+    }).catch(function (e) { add('PLAY eroare: ' + (e && e.message || e)); return null; });
   }
   function isMuted() { return !!muted; }
 

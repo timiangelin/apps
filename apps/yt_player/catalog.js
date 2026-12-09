@@ -145,4 +145,18 @@ function playbackSpeed(paused) {
   var o = {}; o[inp.name] = v; return o;
 }
 
-module.exports = { playbackSpeed: playbackSpeed, playlistItem: playlistItem, buttonEvent: buttonEvent, notes: function () { return notes.slice(); }, error: function () { return err; } };
+/** setTime argument for a position in ms (Time: a number, or a struct whose number member is filled). */
+function timeArg(ms) {
+  var m = method(MP, 'setTime');
+  if (!m || !m.inputs || !m.inputs[0]) return null;
+  var inp = m.inputs[0], r = inp.dataRef || inp.type, t = dtype(r);
+  if (t && t.type === 'typedef' && t.dataRef) { r = t.dataRef; t = dtype(r); }
+  var o = {};
+  var ms2 = members(t);
+  if (ms2.length) { var v = {}; ms2.forEach(function (x) { v[x.name] = /sec/i.test(x.name) ? Math.floor(ms / 1000) : ms; }); o[inp.name] = v; }
+  else o[inp.name] = /sec/i.test(inp.name) ? Math.floor(ms / 1000) : ms;
+  if (notes.length < 16) notes.push('setTime: ' + short(o));
+  return o;
+}
+
+module.exports = { timeArg: timeArg, playbackSpeed: playbackSpeed, playlistItem: playlistItem, buttonEvent: buttonEvent, notes: function () { return notes.slice(); }, error: function () { return err; } };
