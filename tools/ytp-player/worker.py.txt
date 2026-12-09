@@ -134,7 +134,7 @@ def do_search(j):
     emit(ev='result', job=j['job'], results=out[:20])
     emit(ev='done', job=j['job'])
     # the first results, looked up while the person reads the list
-    for r in out[:3]:
+    for r in out[:5]:
         put(5, {'op': 'info', 'job': 0, 'id': r['id']})
 
 
@@ -493,6 +493,86 @@ def do_grow(j):
     emit(ev='grown', vid=c['vid'])
 
 
+
+TURBO_CONN = 4               # connections at once
+TURBO_CHUNK = 512 * 1024     # bytes per request
+
+
+def turbo(j, pre):
+    """The clip's audio in 512 KiB ranges over 4 connections into one file; None to let yt-dlp fetch it."""
+    vid, ext = pre.get('id'), pre.get('ext') or 'm4a'
+    path = '%s/%s.%s' % (j['dir'], vid, ext)
+    tmp = path + '.part'
+    hdrs = pre.get('http_headers') or {}
+    t0 = time.time()
+    try:
+        size = int(pre.get('filesize') or 0)
+        if not size:
+            from yt_dlp.networking import Request
+            with yt_dlp.YoutubeDL(params(0)) as y0:
+                h = dict(hdrs)
+                h['Range'] = 'bytes=0-0'
+                r = y0.urlopen(Request(pre['url'], headers=h))
+                r.read()
+                cr = r.headers.get('Content-Range') or ''
+                size = int(cr.split('/')[-1]) if '/' in cr and cr.split('/')[-1].isdigit() else 0
+        if size <= 0 or size > 400 * 1024 * 1024:
+            return None
+        with open(tmp, 'wb') as f:
+            f.truncate(size)
+        chunks = [(a, min(size, a + TURBO_CHUNK) - 1) for a in range(0, size, TURBO_CHUNK)]
+        lock, errs = threading.Lock(), []
+
+        def work():
+            try:
+                with yt_dlp.YoutubeDL(params(0)) as y2, open(tmp, 'r+b') as f:
+                    rng = ranger(y2, pre['url'], hdrs)
+                    while not CANCEL.is_set() and not errs:
+                        with lock:
+                            if not chunks:
+                                return
+                            a, b = chunks.pop(0)
+                        data = None
+                        for _ in range(3):
+                            try:
+                                data = rng(a, b)
+                                if len(data) == b - a + 1:
+                                    break
+                            except Exception:  # noqa: BLE001 - once more
+                                pass
+                            data = None
+                        if data is None:
+                            errs.append('bucata de la %d' % a)
+                            return
+                        f.seek(a)
+                        f.write(data)
+            except Exception as e:  # noqa: BLE001
+                errs.append(str(e)[:120])
+
+        ths = [threading.Thread(target=work, daemon=True) for _ in range(min(TURBO_CONN, len(chunks)))]
+        for t in ths:
+            t.start()
+        for t in ths:
+            t.join()
+        if CANCEL.is_set():
+            raise Cancel()
+        if errs:
+            raise RuntimeError(errs[0])
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+        emit(ev='log', job=j['job'], line='[ytp] turbo: %d KB in %.1f s (%d conexiuni)' % (size // 1024, time.time() - t0, len(ths)))
+        return path
+    except Cancel:
+        raise
+    except Exception as e:  # noqa: BLE001 - yt-dlp fetches it the usual way
+        emit(ev='log', job=j['job'], line='[ytp] turbo nu merge (%s): descarc normal' % str(e)[:150])
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return None
+
+
 def do_play(j):
     q = j['q']
     vid = vid_of(q)
@@ -526,7 +606,15 @@ def do_play(j):
         if pre and (pre.get('duration') or 0) >= PART_MIN_CLIP_S and pre.get('url') and not j.get('whole'):
             if start_parts(ydl, j, pre):
                 return
-        info = ydl.process_ie_result(pre, download=True)
+        # the whole file over several connections at once (one connection is held back by YouTube)
+        info = None
+        if pre and pre.get('url') and not j.get('whole'):
+            fp = turbo(j, pre)
+            if fp:
+                info = dict(pre)
+                info['requested_downloads'] = [{'filepath': fp, 'acodec': pre.get('acodec'), 'abr': pre.get('abr'), 'asr': pre.get('asr'), 'ext': pre.get('ext') or 'm4a'}]
+        if info is None:
+            info = ydl.process_ie_result(pre, download=True)
         cover = cover_of(ydl, info.get('id') or vid) if info and not CANCEL.is_set() else None
     if CANCEL.is_set():
         raise Cancel()
