@@ -69,6 +69,13 @@ mgu.run({
       // first: what pause and the title need (catalog shapes, RideTube's own calls from the ytp-probe report)
       // the live log first (newest at the top), the catalog / RideTube details after it
       var live = [];
+      // first, for now: for an equalizer on every car: what the audio manager and the catalog offer
+      live.push('## SUNET (pentru egalizator)');
+      try {
+        var vi = vol && vol.info();
+        if (vi) live = live.concat(wrap('iesiri audio: ' + (vi.sinks ? vi.sinks.join(', ') : '?') + '   ·   principala ' + vi.sink, 105), wrap('proprietati sunet (tip=valoare): ' + (vi.props ? vi.props.join(' ') || 'niciuna' : 'necitite'), 105));
+        catalog.soundSurvey().forEach(function (x) { live = live.concat(wrap(x, 105)); });
+      } catch (e) { live.push('sunet: ' + e.message); }
       // the last YouTube download, with its timeline: what took how long
       var ys0 = playerStatus(), yf0 = ys0 && ys0.fetch;
       if (yf0 && yf0.op !== 'search') {
@@ -93,13 +100,6 @@ mgu.run({
         (vv.log || []).forEach(function (x) { live = live.concat(wrap(x, 105)); });
         if (vv.notes) { live.push('-- ytfetch stream:'); vv.notes.forEach(function (x) { live = live.concat(wrap(x, 105)); }); }
       }
-      // for an equalizer on every car: what the audio manager and the catalog offer
-      live.push('## SUNET (pentru egalizator)');
-      try {
-        var vi = vol && vol.info();
-        if (vi) live = live.concat(wrap('iesiri audio: ' + (vi.sinks ? vi.sinks.join(', ') : '?') + '   ·   principala ' + vi.sink, 105), wrap('proprietati sunet (tip=valoare): ' + (vi.props ? vi.props.join(' ') || 'niciuna' : 'necitite'), 105));
-        catalog.soundSurvey().forEach(function (x) { live = live.concat(wrap(x, 105)); });
-      } catch (e) { live.push('sunet: ' + e.message); }
       live.push('## VOLAN (interfete din masina)');
       // steering wheel: catalog interfaces with keys / buttons (from the ytp-probe report, section VOLAN)
       try {
@@ -926,7 +926,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.31.1   ·   atinge ecranul: pagina urmatoare', 560, 70, 26, '#888888', { literal: true });
+        c.text('v0.31.2   ·   atinge ecranul: pagina urmatoare', 560, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');
         c.text('INAPOI', DIAG_BACK.x + DIAG_BACK.w / 2, DIAG_BACK.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         var from = (page - 1) * PER_PAGE;
