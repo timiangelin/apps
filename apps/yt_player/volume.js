@@ -11,6 +11,7 @@ var CC = 'org.genivi.am.commandinterface.CommandControl';
 var PROP_LEVEL = 44, NOTE_LEVEL = [1, 91], SHOW_MS = 2000;
 
 function create(ctx, log) {
+  var props = null, sinkList = null;
   var sink = 1, level = null, levelSeen = false, raw = null, rawMax = 60, muted = false, shown = null;
 
   function show(v, max, before) {
@@ -34,6 +35,7 @@ function create(ctx, log) {
     Promise.resolve().then(function () { return ctx.signals.proxy(CC, '1'); }).then(function (p) {
       ctx.signals.call(p, 'getListMainSinks', {}, 4000).then(function (r) {
         var l = (r && r.listMainSinks) || [];
+        sinkList = l.map(function (k) { return (k && k.sinkID) + ':' + (k && k.name); });
         var main = l.filter(function (k) { return k && /^mainsink$/i.test(String(k.name || '')); })[0] || l.filter(function (k) { return k && k.sinkID === 1; })[0];
         if (main) {
           if (typeof main.sinkID === 'number') sink = main.sinkID;
@@ -41,6 +43,7 @@ function create(ctx, log) {
           muted = isMuted(main.muteState);
         }
         return ctx.signals.call(p, 'getListMainSinkSoundProperties', { sinkID: sink }, 4000).then(function (sp) {
+          props = ((sp && sp.listSoundProperties) || []).map(function (k) { return k && (k.type + '=' + k.value); });
           ((sp && sp.listSoundProperties) || []).forEach(function (k) { if (k && k.type === PROP_LEVEL && level === null && k.value >= 0 && k.value <= 100) level = k.value; });
         }, function () { /* the raw scale then */ });
       }, function (e) { log('volum: ' + (e && e.message || e)); });
@@ -59,6 +62,8 @@ function create(ctx, log) {
   }
 
   return {
+    // the main sink's sound properties (type=value), for the diagnostic
+    info: function () { return { sink: sink, sinks: sinkList, props: props }; },
     current: function () { return shown && Date.now() <= shown.until ? shown : null; }
   };
 }

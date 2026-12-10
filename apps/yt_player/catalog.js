@@ -159,4 +159,32 @@ function timeArg(ms) {
   return o;
 }
 
-module.exports = { timeArg: timeArg, playbackSpeed: playbackSpeed, playlistItem: playlistItem, buttonEvent: buttonEvent, notes: function () { return notes.slice(); }, error: function () { return err; } };
+/**
+ * For an equalizer that works on every car: where the unit's catalog has tone / sound settings (any interface whose
+ * name, or a method's, attribute's or broadcast's, speaks of sound, tone, bass, treble, equalizer...), and the sound
+ * property types the audio manager knows. Lines for the diagnostic; nothing is called.
+ */
+var SOUND_IF = /sound|audio|tone|equali|amplif|acoust|loudness/i;
+var SOUND_M = /bass|treble|middle|mid[A-Z_]|tone|equali|\beq|loud|soundprop|balance|fader|surround|preset|sound(mode|setting)/i;
+function soundSurvey() {
+  var out = [], db = load();
+  if (!db) return ['catalog: ' + (err || 'lipsa')];
+  var I = db.interfaces || {}, n = 0;
+  Object.keys(I).forEach(function (name) {
+    var it = I[name] || {}, hits = [];
+    ['methods', 'attributes', 'broadcasts', 'events'].forEach(function (k) {
+      list(it[k]).forEach(function (m) { if (m && m.name && (SOUND_M.test(m.name) || (SOUND_IF.test(name) && /set|get/i.test(m.name)))) hits.push(k.charAt(0) + ':' + m.name); });
+    });
+    if (!hits.length && !SOUND_IF.test(name)) return;
+    if (n++ > 25) return;
+    out.push(name.replace(/^de\.bmw\./, '') + ' [' + list(it.methods).length + ' metode]' + (hits.length ? ': ' + hits.slice(0, 18).join(' ') : ''));
+  });
+  var T = db.datatypes || {};
+  Object.keys(T).filter(function (k) { return /sound.?propert|soundmode|tone|equali|bass|treble/i.test(k.split('.').pop()); }).slice(0, 12).forEach(function (k) {
+    var t = T[k], e = t && t.items && typeof t.items === 'object' && !Array.isArray(t.items) ? Object.keys(t.items).map(function (x) { var v = t.items[x]; return x + (v != null && typeof v !== 'object' ? '=' + v : (v && v.value != null ? '=' + v.value : '')); }) : enumNames(t);
+    out.push('tip ' + k.split('.').pop() + (e.length ? ': ' + e.slice(0, 40).join(' ') : ' ' + short(t).slice(0, 160)));
+  });
+  return out.length ? out : ['nicio interfata de sunet / ton in catalog'];
+}
+
+module.exports = { soundSurvey: soundSurvey, timeArg: timeArg, playbackSpeed: playbackSpeed, playlistItem: playlistItem, buttonEvent: buttonEvent, notes: function () { return notes.slice(); }, error: function () { return err; } };
