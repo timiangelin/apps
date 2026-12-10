@@ -35,7 +35,7 @@ function create(ctx, log) {
   var diag = null, initing = null;
   var want = null, shown = null, lastWrite = 0, releasing = false, busy = false;
   var fails = 0, pauseUntil = 0, writes = 0, err = '', state = 'oprit', buses = [true, true];
-  var pulse = null, busMs = 200, beatOn = false, shown2 = null, lastWrite2 = 0;     // the beat's next frame (the latest wins); how long one write takes, averaged
+  var pulse = null, busMs = 200, beatOn = false, beatBoth = false, shown2 = null, lastWrite2 = 0;     // the beat's next frame (the latest wins); how long one write takes, averaged
 
   function init() {
     if (diag) return Promise.resolve(diag);
@@ -69,8 +69,8 @@ function create(ctx, log) {
     if (releasing) job = { rgb: [0, 0, 0], on: false };
     // beat mode: the beat's frames on LIN bus 1 alone (one write: a bright beat and a dim one fit in a beat), bus 2
     // keeps the still colour
-    else if (pulse) { job = { rgb: pulse.rgb, on: true, bright: pulse.bright, hold: 4, pulse: true, only: 0 }; pulse = null; }
-    else if (want && beatOn && buses[1] && (!shown2 || shown2.join() !== want.join() || Date.now() - lastWrite2 > RENEW_MS)) job = { rgb: want, on: true, only: 1, still2: true };
+    else if (pulse) { job = { rgb: pulse.rgb, on: true, bright: pulse.bright, hold: 4, pulse: true, only: buses[1] ? pulse.only || 0 : 0 }; pulse = null; }
+    else if (want && beatOn && !beatBoth && buses[1] && (!shown2 || shown2.join() !== want.join() || Date.now() - lastWrite2 > RENEW_MS)) job = { rgb: want, on: true, only: 1, still2: true };
     else if (want && !beatOn) {
       var changed = !shown || shown.join() !== want.join();
       if (changed && from && fadeK < FADE_STEPS) {
@@ -118,8 +118,10 @@ function create(ctx, log) {
     active: function () { return !!want; },
     // one frame of the beat effect, now (a frame still waiting is replaced: the latest wins)
     // beat mode: only the beat's frames go out (the still colour waits); off: the still colour is written again
-    beatMode: function (on) { if (beatOn && !on) { shown = null; from = null; } if (!beatOn && on) shown2 = null; beatOn = !!on; },
-    beat: function (rgb, bright) { if (rgb) { pulse = { rgb: rgb.map(clampB), bright: bright }; releasing = false; } },
+    // both: the beat's frames go to both buses (left / right in turn), none keeps the still colour
+    beatMode: function (on, both) { if (beatOn && !on) { shown = null; from = null; } if (!beatOn && on) shown2 = null; beatOn = !!on; beatBoth = !!both; },
+    beat: function (rgb, bright, only) { if (rgb) { pulse = { rgb: rgb.map(clampB), bright: bright, only: only }; releasing = false; } },
+    twoBuses: function () { return buses[1]; },
     // how long a frame takes to reach the lights (one write a bus): the beat's lead
     lead: function () { return busMs; },
     cycle: function () { return busMs; },          // a beat's frame: one write (bus 1)
