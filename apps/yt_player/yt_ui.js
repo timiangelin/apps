@@ -40,17 +40,27 @@ function create() {
     keys = [];
     var top = 110, kh = 72, gap = 8;
     ROWS.forEach(function (r, ri) {
-      // the last row also holds STERGE TOT (the whole text at once), two keys wide
+      // the last row also holds the backspace key (one letter, like a phone's), two keys wide
       var extra = ri === 3 ? 2 * 140 + gap : 0;
       var kw = 140, total = r.length * kw + (r.length - 1) * gap + (extra ? gap + extra : 0), x0 = (W - total) / 2;
       for (var i = 0; i < r.length; i++) keys.push({ k: r[i], label: r[i], x: x0 + i * (kw + gap), y: top + ri * (kh + gap), w: kw, h: kh });
-      if (extra) keys.push({ k: 'clr', label: 'STERGE TOT', x: x0 + r.length * (kw + gap), y: top + ri * (kh + gap), w: extra, h: kh });
+      if (extra) keys.push({ k: 'del', label: '', icon: 'bksp', x: x0 + r.length * (kw + gap), y: top + ri * (kh + gap), w: extra, h: kh });
     });
-    var y = top + 4 * (kh + gap), specials = [['space', 'SPATIU', 520], ['del', 'STERGE', 250], ['go', 'CAUTA', 320], ['back', 'INAPOI', 250]];
+    var y = top + 4 * (kh + gap), specials = [['space', 'SPATIU', 520], ['clr', 'STERGE TOT', 250], ['go', 'CAUTA', 320], ['back', 'INAPOI', 250]];
     var tw = specials.reduce(function (a, s) { return a + s[2]; }, 0) + gap * 3, x = (W - tw) / 2;
     specials.forEach(function (s) { keys.push({ k: s[0], label: s[1], x: x, y: y, w: s[2], h: kh }); x += s[2] + gap; });
   }
   layout();
+
+  // the phone's backspace sign: a white tag pointing left with an X cut in it
+  function backspace(c, cx, cy, bg) {
+    var w = 74, h = 46, l = cx - w / 2, r = cx + w / 2, t = cy - h / 2, b = cy + h / 2, tip = 20;
+    c.roundRect(l + tip - 1, t, w - tip + 1, h, 7, '#ffffff');
+    c.quad([[l, cy], [l + tip, t], [l + tip, b], [l, cy]], '#ffffff');
+    var xc = cx + tip / 2, d = 11;
+    c.line(xc - d, cy - d, xc + d, cy + d, 6, bg);
+    c.line(xc - d, cy + d, xc + d, cy - d, 6, bg);
+  }
 
   function drawKeys(c, status) {
     c.roundRect(60, 20, W - 120, 70, 14, '#1e2a38');
@@ -60,7 +70,8 @@ function create() {
       var on = pressed === k && Date.now() - pressedAt < 180;
       var col = k.k === 'go' ? '#1f8b4c' : k.k === 'clr' ? '#922b21' : (k.k.length > 1 ? '#34495e' : '#2c3e50');
       c.roundRect(k.x, k.y, k.w, k.h, 12, on ? '#5dade2' : col);
-      c.text(k.label, k.x + k.w / 2, k.y + k.h / 2 + 13, k.label.length > 1 ? 30 : 38, '#ffffff', { literal: true, align: 'center' });
+      if (k.icon === 'bksp') { backspace(c, k.x + k.w / 2, k.y + k.h / 2, on ? '#5dade2' : col); return; }
+      c.text(k.label, k.x + k.w / 2, k.y + k.h / 2 + 13, k.label.length > 1 ? 28 : 38, '#ffffff', { literal: true, align: 'center' });
     });
   }
 

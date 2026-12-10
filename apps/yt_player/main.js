@@ -914,7 +914,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.30.0   ·   atinge ecranul: pagina urmatoare', 560, 70, 26, '#888888', { literal: true });
+        c.text('v0.30.1   ·   atinge ecranul: pagina urmatoare', 560, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');
         c.text('INAPOI', DIAG_BACK.x + DIAG_BACK.w / 2, DIAG_BACK.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         var from = (page - 1) * PER_PAGE;
