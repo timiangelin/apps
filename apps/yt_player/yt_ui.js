@@ -81,8 +81,8 @@ function create() {
   // results: 2 columns x 5 rows
   function drawResults(c, results, playing, status) {
     rows = [];
-    c.text('Rezultate pentru: ' + text, 60, 60, 34, '#ffffff', { literal: true });
-    if (status) c.text(fit(c, status, 700, 24), W - 60, 60, 24, '#f5b041', { literal: true, align: 'right' });
+    c.text(fit(c, 'Rezultate pentru: ' + text, 640, 34), 60, 60, 34, '#ffffff', { literal: true });
+    if (status) c.text(fit(c, status, 330, 24), 1080, 56, 24, '#f5b041', { literal: true, align: 'right' });
     var cw = 730, rh = 80, gap = 10;
     (results || []).slice(0, 10).forEach(function (r, i) {
       var col = i % 2, row = Math.floor(i / 2), x = 60 + col * (cw + 20), y = 90 + row * (rh + gap);

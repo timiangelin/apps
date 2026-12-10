@@ -29,7 +29,8 @@ var PHONE_BTN = { x: 60, y: 430, w: 250, h: 62 };
 var LIB_BTN = { x: 330, y: 430, w: 230, h: 62 };
 var SAVE_X = 670, HEART_X = 1470;
 var ANY_BTN = { x: 560, y: 420, w: 420, h: 62 };
-var GEAR = { x: 1515, y: 92 };
+var DIAG_BACK = { x: 1380, y: 22, w: 180, h: 58 }, RES_BTNS = { search: 1100, back: 1360 };
+var GEAR = { x: 1515, y: 92 }, SEARCH = { x: 1390, y: 92, r: 50 };
 // media player only: no video download, no picture (set true to bring the video back)
 var VIDEO_ON = false;
 rec.setVideo(YT_VIDEO_ID, '/dev/shm/mgu-video-ridetube');
@@ -139,6 +140,9 @@ mgu.run({
       page = (page + 1) % pages();
     });
     ctx.ui.onClick('BTN_SEARCH', function () { page = 0; view = 'keys'; viewAt = Date.now(); });
+    // no button bar at the bottom where the kit draws the screen: search is the red magnifier, pause / next
+    // the round buttons, the diagnostic a row of SETARI (the HMI's own bar keeps them on other paths)
+    if (typeof ctx.hideButton === 'function') ['BTN_SEARCH', 'BTN_PAUSE', 'BTN_SKIP', 'BTN_NEXT'].forEach(function (b) { try { ctx.hideButton(b); } catch (e) { /* older kit */ } });
     function togglePause() {
       if (!playingId && now && qi >= 0) { resume = null; playIndex(qi); return; }   // the last song, after a restart
       var st = audio.state();
@@ -225,19 +229,27 @@ mgu.run({
       // from a search: the song tapped, then radio (other songs of the kind), not the other versions of that song
       if (fromResults && settingsYT.searchRadio !== false && results[i]) { queue = [results[i]]; i = 0; enqAfter = 0; }
       else if (fromResults) queue = results.slice();
-      if (!queue.length) { ytLine = 'Cauta intai ceva (butonul Cauta)'; return; }
+      if (!queue.length) { ytLine = 'Cauta intai ceva (lupa rosie)'; return; }
       qi = (i + queue.length) % queue.length;
       now = queue[qi];
       view = 'player'; page = 0;
       request('play', now.id);
     }
     ctx.onTap(function (x, y) {
-      if (page !== 0 || Date.now() - viewAt < 700) return;
+      if (Date.now() - viewAt < 700) return;
+      if (page !== 0) {
+        // diagnostic: INAPOI top right, a tap anywhere else the next page (after the last, the song's screen)
+        viewAt = Date.now();
+        if (x >= DIAG_BACK.x && y <= DIAG_BACK.y + DIAG_BACK.h + 10) page = 0;
+        else page = (page + 1) % pages();
+        return;
+      }
       if (view === 'keys') {
         var r = ui.tapKeys(x, y);
         if (r === 'search') { results = []; view = 'results'; viewAt = Date.now(); request('search', ui.text()); }
         else if (r === 'back') view = 'player';
-      } else if (view === 'results') {
+      } else if (view === 'results' && y <= 80 && x >= RES_BTNS.search) { viewAt = Date.now(); view = x >= RES_BTNS.back ? 'player' : 'keys'; }
+      else if (view === 'results') {
         var i = ui.tapResults(x, y);
         if (i >= 0) { viewAt = Date.now(); playIndex(i, true); }
       }
@@ -249,7 +261,10 @@ mgu.run({
       else if (view === 'player' && !VIDEO_ON && x >= LIB_BTN.x && x <= LIB_BTN.x + LIB_BTN.w && y >= LIB_BTN.y && y <= LIB_BTN.y + LIB_BTN.h) {
         view = 'lib'; libS.tab = 'queue'; libS.page = queuePage(); libS.del = false; viewAt = Date.now();
       }
-      else if (view === 'player' && !VIDEO_ON && Math.abs(x - GEAR.x) <= 50 && Math.abs(y - GEAR.y) <= 50) {
+      else if (view === 'player' && !VIDEO_ON && Math.abs(x - SEARCH.x) <= SEARCH.r + 10 && Math.abs(y - SEARCH.y) <= SEARCH.r + 10) {
+        view = 'keys'; viewAt = Date.now();
+      }
+      else if (view === 'player' && !VIDEO_ON && Math.abs(x - GEAR.x) <= 55 && Math.abs(y - GEAR.y) <= 55) {
         view = 'lib'; libS.tab = 'set'; libS.page = 0; libS.del = false; viewAt = Date.now();
       }
       else if (view === 'player' && !VIDEO_ON && x >= 50 && x <= 550 && y >= 358 && y <= 418 && queue.length) {
@@ -359,6 +374,21 @@ mgu.run({
           }
         }
       }
+    }
+    function drawSearchBtn(c, x, y, r) {
+      c.circle(x, y + 3, r, '#00000040');
+      c.circle(x, y, r, '#e1001a');
+      c.circle(x - 7, y - 7, r * 0.42, '#ffffff');
+      c.circle(x - 7, y - 7, r * 0.42 - 8, '#e1001a');
+      c.line(x + r * 0.16, y + r * 0.16, x + r * 0.5, y + r * 0.5, 11, '#ffffff');
+      c.circle(x + r * 0.5, y + r * 0.5, 5.5, '#ffffff');
+    }
+    function drawGear(c, x, y, r) {
+      c.circle(x, y + 3, r, '#00000040');
+      c.circle(x, y, r, '#f39c12');
+      for (var k = 0; k < 8; k++) { var a = k * Math.PI / 4; c.circle(x + Math.cos(a) * r * 0.44, y + Math.sin(a) * r * 0.44, r * 0.13, '#ffffff'); }
+      c.circle(x, y, r * 0.42, '#ffffff');
+      c.circle(x, y, r * 0.17, '#f39c12');
     }
     var radioTries = 0, lastPlayLine = '', enqAfter = 0, startAsk = 0, startHeard = 0;
     // the song's own name, without the artist, the brackets and the noise: "Florin Salam - Esti facuta pe inima mea
@@ -501,7 +531,7 @@ mgu.run({
     var libS = { tab: 'fav', page: 0, del: false };
     var LIB_TABS = [['queue', 'URMEAZA'], ['fav', 'FAVORITE'], ['recent', 'RECENTE'], ['saved', 'SALVATE'], ['set', 'SETARI']];
     var TAB_W = 255, TAB_STEP = 265;
-    var LIB_ROWS = 5, LIB_Y0 = 90, LIB_RH = 70;
+    var LIB_ROWS = 5, LIB_Y0 = 90, LIB_RH = 70, SET_RH = 58, SET_STEP = 64;
     function libList() {
       if (libS.tab === 'queue') return queue;
       if (libS.tab === 'fav') return lib.fav;
@@ -514,7 +544,8 @@ mgu.run({
       ['drc', 'Volum egal intre piese (volumul stabil YouTube)'],
       ['resume', 'Reluare automata a ultimei piese la pornirea masinii'],
       ['searchRadio', 'Din cautare: dupa piesa aleasa, radio (nu alte versiuni ale ei)'],
-      ['fast', 'Pornire rapida (test: poate face o pauza in piesa)']
+      ['fast', 'Pornire rapida (test: poate face o pauza in piesa)'],
+      ['diag', 'Diagnostic (pentru depanare: ce face playerul, descarcarea, sunetul)']
     ];
     function setVal(k) { return k === 'fast' ? !!settingsYT.fast : settingsYT[k] !== false; }
     function mmss2(sec) { sec = Math.round(+sec || 0); return sec ? Math.floor(sec / 60) + ':' + ('0' + sec % 60).slice(-2) : ''; }
@@ -545,11 +576,17 @@ mgu.run({
       c.text('INAPOI', 1470, 61, 28, '#ffffff', { literal: true, align: 'center' });
       if (libS.tab === 'set') {
         SETTINGS_ROWS.forEach(function (r, i) {
-          var y = LIB_Y0 + i * (LIB_RH + 8), v = setVal(r[0]);
-          c.roundRect(40, y, 1520, LIB_RH, 14, '#ffffff12');
-          c.text(r[1], 70, y + 45, 28, '#ffffff', { literal: true });
-          c.roundRect(1390, y + 12, 150, 46, 23, v ? '#1f8b4c' : '#5a5f75');
-          c.text(v ? 'DA' : 'NU', 1465, y + 46, 28, '#ffffff', { literal: true, align: 'center' });
+          var y = LIB_Y0 + i * SET_STEP;
+          c.roundRect(40, y, 1520, SET_RH, 14, '#ffffff12');
+          c.text(r[1], 70, y + 39, 27, '#ffffff', { literal: true });
+          if (r[0] === 'diag') {
+            c.roundRect(1350, y + 8, 190, 42, 21, '#2e86de');
+            c.text('DESCHIDE', 1445, y + 39, 26, '#ffffff', { literal: true, align: 'center' });
+            return;
+          }
+          var v = setVal(r[0]);
+          c.roundRect(1390, y + 8, 150, 42, 21, v ? '#1f8b4c' : '#5a5f75');
+          c.text(v ? 'DA' : 'NU', 1465, y + 39, 27, '#ffffff', { literal: true, align: 'center' });
         });
         return;
       }
@@ -595,9 +632,10 @@ mgu.run({
         return;
       }
       if (libS.tab === 'set') {
-        var r = Math.floor((y - LIB_Y0) / (LIB_RH + 8));
+        var r = Math.floor((y - LIB_Y0) / SET_STEP);
         if (r >= 0 && r < SETTINGS_ROWS.length) {
           var k = SETTINGS_ROWS[r][0];
+          if (k === 'diag') { view = 'player'; page = 1; return; }
           settingsYT[k] = !setVal(k); saveSettings();
           audio.log('setare ' + k + ': ' + (settingsYT[k] ? 'DA' : 'NU'));
         }
@@ -640,17 +678,16 @@ mgu.run({
       // title and channel
       var tx = 600, tw = 940;
       if (now) {
-        c.text(fit(c, now.title, tw - 90, 46), tx, 112, 46, '#ffffff', { literal: true });
-        c.text(fit(c, (now.channel || now.artist || ''), tw - 90, 32), tx, 162, 32, '#d5d8e0', { literal: true });
+        c.text(fit(c, now.title, tw - 230, 46), tx, 112, 46, '#ffffff', { literal: true });
+        c.text(fit(c, (now.channel || now.artist || ''), tw - 230, 32), tx, 162, 32, '#d5d8e0', { literal: true });
       } else {
-        c.text('Apasa "Cauta" si alege o melodie', tx, 125, 40, '#ffffff', { literal: true });
+        c.text('Apasa lupa rosie si cauta o melodie', tx, 125, 40, '#ffffff', { literal: true });
       }
       if (ytLine) c.text(fit(c, ytLine, tw, 22), tx, 205, 22, '#f5b041', { literal: true });
-      // settings: the gear, top right
-      c.circle(GEAR.x, GEAR.y, 38, '#ffffff1f');
-      for (var gk = 0; gk < 8; gk++) { var ga = gk * Math.PI / 4; c.circle(GEAR.x + Math.cos(ga) * 18, GEAR.y + Math.sin(ga) * 18, 5, '#ffffff'); }
-      c.circle(GEAR.x, GEAR.y, 17, '#ffffff');
-      c.circle(GEAR.x, GEAR.y, 7, '#2b2a45');
+      // search: a big red magnifier
+      drawSearchBtn(c, SEARCH.x, SEARCH.y, SEARCH.r);
+      // settings: the gear, top right, in orange
+      drawGear(c, GEAR.x, GEAR.y, 44);
       // time bar
       var partOff = 0;
       if (now && now.parts && now.part > 1) for (var pk = 0; pk < now.part - 1; pk++) partOff += (+now.partSecs[pk] || 0) * 1000;
@@ -808,6 +845,11 @@ mgu.run({
         ui.drawKeys(c, ytLine);
       } else if (page === 0 && view === 'results') {
         ui.drawResults(c, results, now && now.id, ytLine);
+        // a new search and back to the song, top right
+        c.roundRect(RES_BTNS.search, 16, RES_BTNS.back - RES_BTNS.search - 16, 58, 29, '#e1001a');
+        c.text('CAUTA ALTCEVA', (RES_BTNS.search + RES_BTNS.back - 16) / 2, 55, 26, '#ffffff', { literal: true, align: 'center' });
+        c.roundRect(RES_BTNS.back, 16, W - 40 - RES_BTNS.back, 58, 29, '#ffffff26');
+        c.text('INAPOI', (RES_BTNS.back + W - 40) / 2, 55, 26, '#ffffff', { literal: true, align: 'center' });
       } else if (page === 0 && view === 'phone') {
         drawPhone(c);
       } else if (page === 0 && view === 'lib') {
@@ -849,7 +891,9 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.28.1', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.29.0   ·   atinge ecranul: pagina urmatoare', 560, 70, 26, '#888888', { literal: true });
+        c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');
+        c.text('INAPOI', DIAG_BACK.x + DIAG_BACK.w / 2, DIAG_BACK.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
