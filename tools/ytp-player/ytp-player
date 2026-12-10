@@ -169,12 +169,137 @@ function findTools() {
     if (m && +m[1] >= 20) { t.node = p; t.notes.push('node ' + v + ' ' + p); return true; }
     return false;
   });
-  ['/var/opt/ytp-player/yt-dlp', '/var/opt/jap-ridetube-d/current/ytdlp.pyz'].some(function (p) {
-    if (fs.existsSync(p)) { t.ytdlp = p; t.notes.push('yt-dlp ' + p); return true; }
-    return false;
+  // yt-dlp: ours (kept up to date by ytpUpdate) or RideTube's, whichever is newer
+  var best = null;
+  [UPD_FILE, '/var/opt/jap-ridetube-d/current/ytdlp.pyz'].forEach(function (p) {
+    if (!fs.existsSync(p)) return;
+    var v = t.python ? ytdlpVersion(t.python, p) : '';
+    if (t.python && !v) { t.notes.push('yt-dlp nu porneste: ' + p); return; }
+    if (!best || verCmp(v, best.v) > 0) best = { p: p, v: v };
   });
+  if (best) { t.ytdlp = best.p; t.ytdlpVer = best.v; t.notes.push('yt-dlp ' + (best.v || '?') + ' ' + best.p); }
   return t;
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// yt-dlp kept up to date: YouTube changes often and an old yt-dlp then stops downloading for everyone. Twice a day
+// (the first check a few minutes after the start, once there is internet) the newest release on GitHub is looked
+// up; a newer one is downloaded (as the app's uid: the one mgu-uplink lets out), tried (it must print its version
+// with the car's python) and only then used, from the next song on. The one before stays as yt-dlp.prev: if the new
+// one keeps failing to start, it goes back to that.
+var UPD_DIR = '/var/opt/ytp-player', UPD_FILE = UPD_DIR + '/yt-dlp', UPD_EVERY = 12 * 3600 * 1000;
+var upd = { state: 'astept', checked: 0, latest: '', note: '' }, updChild = null, updNext = Date.now() + 3 * 60 * 1000;
+var verCache = {};
+function ytdlpVersion(py, file) {
+  var st; try { st = fs.statSync(file); } catch (e) { return ''; }
+  var key = file + ':' + st.size + ':' + st.mtimeMs;
+  if (verCache[key] != null) return verCache[key];
+  // read from the zipapp's yt_dlp/version.py (quick: yt-dlp itself is not loaded)
+  var v = sh(py + ' -I -c "import zipfile,re,sys;z=zipfile.ZipFile(sys.argv[1]);print(re.search(r\'__version__ = .([0-9.]+).\', z.read(\'yt_dlp/version.py\').decode()).group(1))" ' + file);
+  verCache[key] = /^\d{4}\.\d{2}\.\d{2}(\.\d+)?$/.test(v) ? v : '';
+  return verCache[key];
+}
+function verCmp(a, b) {
+  var x = String(a || '0').split('.').map(Number), y = String(b || '0').split('.').map(Number);
+  for (var i = 0; i < Math.max(x.length, y.length); i++) { var d = (x[i] || 0) - (y[i] || 0); if (d) return d; }
+  return 0;
+}
+var UPD_PY = [
+  'import json, os, sys, urllib.request',
+  'cur, out = sys.argv[1], sys.argv[2]',
+  'def get(u, n=0):',
+  '    r = urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "ytp-player"}), timeout=30)',
+  '    return r.read(n) if n else r.read()',
+  'try:',
+  '    tag = json.loads(get("https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest"))["tag_name"]',
+  'except Exception:',
+  '    # the API refused (its hourly limit): the release page redirects to .../tag/<version>',
+  '    r = urllib.request.urlopen(urllib.request.Request("https://github.com/yt-dlp/yt-dlp/releases/latest", headers={"User-Agent": "ytp-player"}), timeout=30)',
+  '    tag = r.geturl().rstrip("/").split("/")[-1]',
+  'if not tag[:4].isdigit(): raise SystemExit("versiune necunoscuta: " + tag[:40])',
+  'print("LATEST " + tag, flush=True)',
+  'def key(v): return [int(x) for x in v.split(".") if x.isdigit()]',
+  'if cur and key(tag) <= key(cur): sys.exit(0)',
+  'data = get("https://github.com/yt-dlp/yt-dlp/releases/download/%s/yt-dlp" % tag)',
+  'if len(data) < 1000000 or not data.startswith(b"#!"): raise SystemExit("fisier ciudat: %d B" % len(data))',
+  'open(out + ".part", "wb").write(data); os.replace(out + ".part", out)',
+  'print("GOT %s %d" % (tag, len(data)), flush=True)'
+].join('\n') + '\n';
+function ytpUpdate(force) {
+  if (updChild || !fs.existsSync('/run/mgu-uplink/lease.json')) return;
+  if (!force && Date.now() < updNext) return;
+  updNext = Date.now() + UPD_EVERY;
+  if (!tools || !tools.python) tools = findTools();
+  if (!tools.python) { upd.note = 'fara python'; return; }
+  // the app's uid (its request file's owner): only it gets out to the internet
+  var uid = -1, gid = -1;
+  try {
+    var base = '/var/opt/public/oap';
+    fs.readdirSync(base).some(function (d) { var f = base + '/' + d + '/data/yt-request.json'; if (!fs.existsSync(f)) return false; var st = fs.statSync(f); uid = st.uid; gid = st.gid; return true; });
+  } catch (e) { /* */ }
+  if (uid < 0) { upd.note = 'astept prima cautare (uid-ul aplicatiei)'; updNext = Date.now() + 10 * 60 * 1000; return; }
+  var dir = MEDIA + '/upd', out = dir + '/yt-dlp';
+  try {
+    if (!isMount(MEDIA)) return;
+    try { fs.mkdirSync(dir, 448); } catch (e) { /* exists */ }
+    fs.chownSync(dir, uid, gid); fs.chmodSync(dir, 448);
+    try { fs.unlinkSync(out); } catch (e) { /* */ }
+    var wrap = WRAP.split('\n').filter(function (l) { return !/^sys\.path\.insert|^import yt_dlp|^sys\.exit\(yt_dlp/.test(l); }).join('\n');
+    fs.writeFileSync('/run/ytp-player/upd.py', wrap + '\n' + UPD_PY, { mode: 420 });
+  } catch (e) { upd.note = 'pregatire: ' + e.message; return; }
+  var ca = ensureCa(), cur = tools.ytdlpVer || '', txt = '';
+  upd.state = 'verific'; upd.checked = Date.now();
+  try { updChild = cp.spawn(tools.python, ['-I', '/run/ytp-player/upd.py', cur, out], { uid: uid, gid: gid, cwd: dir, env: { HOME: dir, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', SSL_CERT_FILE: ca } }); }
+  catch (e) { upd.state = 'eroare'; upd.note = 'spawn: ' + e.message; return; }
+  var kid = updChild, timer = setTimeout(function () { try { kid.kill('SIGKILL'); } catch (e) { /* */ } }, 180000);
+  kid.stdout.on('data', function (b) { txt += b; }); kid.stderr.on('data', function (b) { txt += b; });
+  kid.on('close', function (code) {
+    clearTimeout(timer); updChild = null;
+    var m = /LATEST (\S+)/.exec(txt); if (m) upd.latest = m[1];
+    if (code !== 0) { upd.state = 'eroare'; upd.note = txt.trim().split('\n').slice(-1)[0].slice(0, 160); updNext = Date.now() + 2 * 3600 * 1000; return; }
+    if (!/GOT /.test(txt)) { upd.state = 'la zi'; upd.note = 'yt-dlp ' + (cur || '?') + ' e cel mai nou'; return; }
+    installYtdlp(out, upd.latest);
+  });
+}
+function installYtdlp(file, tag) {
+  // tried with the car's python before it is used (yt-dlp loaded whole: it must start)
+  upd.state = 'incerc';
+  cp.execFile(tools.python, ['-I', file, '--version'], { timeout: 60000, encoding: 'utf8' }, function (e, so) {
+    var v = String(so || '').trim();
+    if (e || !/^\d{4}\.\d{2}\.\d{2}/.test(v)) { upd.state = 'eroare'; upd.note = 'yt-dlp ' + tag + ' nu porneste cu python-ul masinii'; try { fs.unlinkSync(file); } catch (x) { /* */ } return; }
+    useYtdlp(file, v);
+  });
+}
+function useYtdlp(file, v) {
+  try {
+    try { fs.mkdirSync(UPD_DIR, 493); } catch (e) { /* exists */ }
+    if (fs.existsSync(UPD_FILE)) { try { fs.copyFileSync(UPD_FILE, UPD_FILE + '.prev'); } catch (e) { /* */ } }
+    fs.copyFileSync(file, UPD_FILE + '.new'); fs.chmodSync(UPD_FILE + '.new', 420); fs.renameSync(UPD_FILE + '.new', UPD_FILE);
+    try { fs.unlinkSync(file); } catch (e) { /* */ }
+    upd.state = 'actualizat'; upd.note = 'yt-dlp ' + v + ' instalat'; upd.at = Date.now();
+    updFresh = true; wDeaths = 0;
+    // the worker starts again with it once nothing is being fetched
+    tools = null;
+    swapWhenIdle();
+  } catch (e) { upd.state = 'eroare'; upd.note = 'instalare: ' + e.message; }
+}
+var updFresh = false;
+function swapWhenIdle() {
+  if (child || pchild || Object.keys(wJobs).length) { setTimeout(swapWhenIdle, 5000); return; }
+  stopWorker();
+}
+// a new yt-dlp whose worker keeps dying: back to the one before
+function rollbackYtdlp() {
+  if (!updFresh) return false;
+  updFresh = false;
+  try {
+    if (fs.existsSync(UPD_FILE + '.prev')) fs.renameSync(UPD_FILE + '.prev', UPD_FILE); else fs.unlinkSync(UPD_FILE);
+    upd.state = 'inapoi'; upd.note = 'yt-dlp nou nu mergea: inapoi la cel dinainte';
+    tools = null; wDeaths = 0;
+    return true;
+  } catch (e) { return false; }
+}
+setInterval(function () { ytpUpdate(false); }, 60000);
 
 var WRAP = [
   'import sys, json, socket, struct, random',
@@ -320,6 +445,7 @@ function startWorker(uid, gid) {
     if (worker !== w) return;
     worker = null; wReady = false;
     if (Date.now() - started < 60000) wDeaths++;
+    if (wDeaths >= 3 && rollbackYtdlp()) { wNote = 'worker oprit (' + code + '): yt-dlp nou nu merge, revin la cel vechi'; Object.keys(wJobs).forEach(function (k) { var j = wJobs[k]; delete wJobs[k]; j.stdout.emit('data', 'worker oprit\n'); j.emit('close', 1); }); return; }
     wNote = 'worker oprit (' + code + ')' + (wDeaths >= 3 ? ': folosesc yt-dlp separat' : '');
     Object.keys(wJobs).forEach(function (k) { var j = wJobs[k]; delete wJobs[k]; j.stdout.emit('data', 'worker oprit\n'); j.emit('close', 1); });
   });
@@ -1026,6 +1152,6 @@ setInterval(function () {
 }, 250);
 
 setInterval(function () {
-  status({ version: '0.21.2', saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.22.0', ytdlp: { ver: tools && tools.ytdlpVer, file: tools && tools.ytdlp, state: upd.state, latest: upd.latest, note: upd.note, checked: upd.checked }, saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });

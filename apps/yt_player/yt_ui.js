@@ -113,7 +113,9 @@ function create() {
 
   return {
     drawKeys: drawKeys, tapKeys: tapKeys, drawResults: drawResults, tapResults: tapResults,
-    text: function () { return text; }
+    text: function () { return text; },
+    // where the keys and the result rows are (for the iDrive controller)
+    keyRects: function () { return keys; }, resultRects: function () { return rows; }
   };
 }
 

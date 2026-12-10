@@ -30,6 +30,7 @@ var PHONE_BTN = { x: 60, y: 430, w: 250, h: 62 };
 var LIB_BTN = { x: 330, y: 430, w: 230, h: 62 };
 var SAVE_X = 670, HEART_X = 1470;
 var ANY_BTN = { x: 560, y: 420, w: 420, h: 62 };
+var DIAG_NEXT = { x: 1160, y: 22, w: 200, h: 58 }, PHONE_BACK = { x: 1010, y: 420, w: 220, h: 62 };
 var DIAG_BACK = { x: 1380, y: 22, w: 180, h: 58 }, RES_BTNS = { search: 1100, back: 1360 };
 var GEAR = { x: 1515, y: 92 }, SEARCH = { x: 1390, y: 92, r: 50 };
 // media player only: no video download, no picture (set true to bring the video back)
@@ -76,6 +77,9 @@ mgu.run({
         if (vi) live = live.concat(wrap('iesiri audio: ' + (vi.sinks ? vi.sinks.join(', ') : '?') + '   ·   principala ' + vi.sink, 105), wrap('proprietati sunet (tip=valoare): ' + (vi.props ? vi.props.join(' ') || 'niciuna' : 'necitite'), 105));
         catalog.soundSurvey().forEach(function (x) { live = live.concat(wrap(x, 105)); });
       } catch (e) { live.push('sunet: ' + e.message); }
+      // yt-dlp kept up to date by YT Player video (0.22.0+)
+      var yst = playerStatus(), yd = yst && yst.ytdlp;
+      if (yd) live = live.concat(['## YT-DLP (se actualizeaza singur)'], wrap('folosit: ' + (yd.ver || '?') + '   ·   cel mai nou: ' + (yd.latest || '?') + '   ·   ' + (yd.state || '') + (yd.note ? ': ' + yd.note : '') + (yd.checked ? '   ·   verificat ' + new Date(yd.checked).toTimeString().slice(0, 5) : ''), 105));
       // the last YouTube download, with its timeline: what took how long
       var ys0 = playerStatus(), yf0 = ys0 && ys0.fetch;
       if (yf0 && yf0.op !== 'search') {
@@ -243,7 +247,7 @@ mgu.run({
       view = 'player'; page = 0;
       request('play', now.id);
     }
-    ctx.onTap(function (x, y) {
+    function handleTap(x, y) {
       if (Date.now() - viewAt < 700) return;
       if (page !== 0) {
         // diagnostic: INAPOI top right, a tap anywhere else the next page (after the last, the song's screen)
@@ -295,7 +299,8 @@ mgu.run({
           }
         }
       }
-    });
+    }
+    ctx.onTap(handleTap);
     function ytWatch(st) {
       var f = st && st.fetch;
       if (!ytReq || resumeWait) return;
@@ -401,6 +406,45 @@ mgu.run({
       for (var k = 0; k < 8; k++) { var a = k * Math.PI / 4; c.circle(x + Math.cos(a) * r * 0.44, y + Math.sin(a) * r * 0.44, r * 0.13, '#ffffff'); }
       c.circle(x, y, r * 0.42, '#ffffff');
       c.circle(x, y, r * 0.17, '#f39c12');
+    }
+    // ---- the iDrive controller (and touch): the page's buttons as targets; pressing one taps its middle ----
+    function addTargets(c) {
+      var n = 0;
+      function T(key, x, y, w, h, r) { c.target(x, y, w, h, function () { handleTap(x + w / 2, y + h / 2); }, view + ':' + key, r); n++; }
+      function C(key, cx, cy, r) { T(key, cx - r, cy - r, 2 * r, 2 * r, r); }
+      if (page !== 0) { T('next', DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h); T('back', DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h); return; }
+      if (view === 'keys') { ui.keyRects().forEach(function (k, i) { T('k' + i, k.x, k.y, k.w, k.h, 12); }); return; }
+      if (view === 'results') {
+        T('search', RES_BTNS.search, 16, RES_BTNS.back - RES_BTNS.search - 16, 58); T('back', RES_BTNS.back, 16, W - 40 - RES_BTNS.back, 58);
+        ui.resultRects().forEach(function (r) { T('r' + r.i, r.x, r.y, r.w, r.h, 12); });
+        return;
+      }
+      if (view === 'phone') { if (remoteState && remoteState.on) T('any', ANY_BTN.x, ANY_BTN.y, ANY_BTN.w, ANY_BTN.h); T('back', PHONE_BACK.x, PHONE_BACK.y, PHONE_BACK.w, PHONE_BACK.h); return; }
+      if (view === 'lib') {
+        LIB_TABS.forEach(function (t, i) { T('tab' + i, 40 + i * TAB_STEP, 22, TAB_W, 56); });
+        T('back', 1380, 22, 180, 56);
+        if (libS.tab === 'set') { SETTINGS_ROWS.forEach(function (r, i) { var y = LIB_Y0 + i * SET_STEP; T('set' + i, 40, y, 1520, SET_RH, 14); }); return; }
+        var list = libList();
+        // the rows wholly on screen (the knob on the list itself scrolls it)
+        for (var i = Math.floor(libS.sy / LIB_RH); i < list.length; i++) {
+          var y = LIB_Y0 + i * LIB_RH - libS.sy;
+          if (y < LIB_Y0 - 1) continue;
+          if (y + LIB_RH > LIB_Y0 + LIB_VIEW + 1) break;
+          T('row' + i, 40, y + 3, 1520, LIB_RH - 6, 12);
+        }
+        T('up', 40, 452, 100, 58); T('down', 260, 452, 100, 58);
+        if ((libS.tab === 'saved' || libS.tab === 'queue') ? (libS.tab !== 'queue' || list.length > 1) : list.length) T('act', 400, 452, 460, 58);
+        if (libS.tab === 'queue' && list.length - qi > 2 && !libS.del) T('mix', 880, 452, 260, 58);
+        return;
+      }
+      if (view === 'player' && !VIDEO_ON) {
+        C('search', SEARCH.x, SEARCH.y, SEARCH.r); C('gear', GEAR.x, GEAR.y, 44);
+        if (now) C('save', SAVE_X, CTRL.y, 46);
+        C('prev', CTRL.prev, CTRL.y, 52); C('play', CTRL.play, CTRL.y, 66); C('next', CTRL.next, CTRL.y, 52);
+        if (now) C('fav', HEART_X, CTRL.y, 46);
+        if (queue.length) T('queue', 50, 358, 500, 60, 30);
+        T('phone', PHONE_BTN.x, PHONE_BTN.y, PHONE_BTN.w, PHONE_BTN.h); T('lib', LIB_BTN.x, LIB_BTN.y, LIB_BTN.w, LIB_BTN.h);
+      }
     }
     var radioThenPlay = '', radioTries = 0, lastPlayLine = '', enqAfter = 0, startAsk = 0, startHeard = 0;
     // the song's own name, without the artist, the brackets and the noise: "Florin Salam - Esti facuta pe inima mea
@@ -839,11 +883,13 @@ mgu.run({
         if (r.error && !any) c.text(fit(c, 'Eroare: ' + r.error, 960, 22), 560, 380, 22, '#f39c12', { literal: true });
         c.roundRect(ANY_BTN.x, ANY_BTN.y, ANY_BTN.w, ANY_BTN.h, ANY_BTN.h / 2, settingsYT.anywhere ? '#1f8b4c' : '#ffffff26');
         c.text('DE ORIUNDE: ' + (settingsYT.anywhere ? 'DA' : 'NU'), ANY_BTN.x + ANY_BTN.w / 2, ANY_BTN.y + 42, 28, '#ffffff', { literal: true, align: 'center' });
-        c.text('Atinge in alta parte ca sa revii.', 1000, 460, 22, '#8a93ad', { literal: true });
+        c.roundRect(PHONE_BACK.x, PHONE_BACK.y, PHONE_BACK.w, PHONE_BACK.h, PHONE_BACK.h / 2, '#ffffff26');
+        c.text('INAPOI', PHONE_BACK.x + PHONE_BACK.w / 2, PHONE_BACK.y + 42, 28, '#ffffff', { literal: true, align: 'center' });
       } else {
         c.text('Telefonul ca telecomanda', 80, 120, 46, '#ffffff', { literal: true });
         c.text(r && r.error ? 'Eroare: ' + r.error : (r && r.on ? 'Pornesc... (masina are nevoie de internet de la telefon sau Wi-Fi)' : 'Pornesc... (componenta YT Player video 0.17.0+)'), 80, 190, 28, '#d5d8e0', { literal: true });
-        c.text('Atinge ecranul ca sa revii.', 80, 470, 22, '#8a93ad', { literal: true });
+        c.roundRect(PHONE_BACK.x, PHONE_BACK.y, PHONE_BACK.w, PHONE_BACK.h, PHONE_BACK.h / 2, '#ffffff26');
+        c.text('INAPOI', PHONE_BACK.x + PHONE_BACK.w / 2, PHONE_BACK.y + 42, 28, '#ffffff', { literal: true, align: 'center' });
       }
     }
 
@@ -926,7 +972,9 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.31.2   ·   atinge ecranul: pagina urmatoare', 560, 70, 26, '#888888', { literal: true });
+        c.text('v0.32.0', 520, 70, 26, '#888888', { literal: true });
+        c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
+        c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');
         c.text('INAPOI', DIAG_BACK.x + DIAG_BACK.w / 2, DIAG_BACK.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         var from = (page - 1) * PER_PAGE;
@@ -938,6 +986,8 @@ mgu.run({
           c.text(fit(c, sub ? s.slice(3) : head ? s.slice(2) : s, W - 120, LINE_SIZE), 60, TOP + i * LINE_H + LINE_SIZE, LINE_SIZE, col, { literal: true });
         });
       }
+      // the iDrive controller: every button of the page is a place the knob turns to and presses
+      if (typeof c.target === 'function') try { addTargets(c); } catch (e) { ctx.log.warn('targets: ' + e.message); }
       // the volume level over every page, for 2 s after it changes
       volume.draw(c, W, vol.current());
       return ctx.ui.image('MAIN_GFX', c);
