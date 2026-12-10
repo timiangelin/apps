@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""micrec.py - records from every ALSA capture device the car has, through its own libasound (no arecord on the car).
+
+  micrec.py <seconds> <out_dir>
+
+Devices: the PCM name hints, the pcm.<name> definitions of the ALSA configuration files and the hw: capture devices
+of /proc/asound/pcm; each opened for capture (non-blocking open: a busy one says so at once), the first of a few
+channel / rate pairs it takes, all at the same time. Prints JSON lines: {"info": ...} and one result per device
+{"dev", "ok", "ch", "rate", "file", "frames"} or {"dev", "err"}.
+"""
+import ctypes, glob, json, os, re, sys, threading, time
+
+SECS = float(sys.argv[1])
+OUT = sys.argv[2]
+
+
+def emit(o):
+    sys.stdout.write(json.dumps(o) + '\n')
+    sys.stdout.flush()
+
+
+lib, where = None, ''
+for n in ['libasound.so.2', 'libasound.so'] + sorted(glob.glob('/usr/lib*/libasound.so*') + glob.glob('/lib*/libasound.so*') + glob.glob('/usr/lib/*/libasound.so*')):
+    try:
+        lib = ctypes.CDLL(n)
+        where = n
+        break
+    except OSError:
+        pass
+if not lib:
+    emit({'info': 'libasound: nu exista pe masina'})
+    sys.exit(0)
+emit({'info': 'libasound: ' + where})
+
+c_void_p, c_char_p, c_int, c_long, c_uint = ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_long, ctypes.c_uint
+lib.snd_strerror.restype = c_char_p
+lib.snd_strerror.argtypes = [c_int]
+lib.snd_pcm_open.argtypes = [ctypes.POINTER(c_void_p), c_char_p, c_int, c_int]
+lib.snd_pcm_set_params.argtypes = [c_void_p, c_int, c_int, c_uint, c_uint, c_int, c_uint]
+lib.snd_pcm_readi.argtypes = [c_void_p, c_void_p, c_long]
+lib.snd_pcm_readi.restype = c_long
+lib.snd_pcm_recover.argtypes = [c_void_p, c_int, c_int]
+lib.snd_pcm_close.argtypes = [c_void_p]
+lib.snd_pcm_nonblock.argtypes = [c_void_p, c_int]
+lib.snd_device_name_get_hint.restype = c_void_p
+lib.snd_device_name_get_hint.argtypes = [c_void_p, c_char_p]
+
+
+def err(r):
+    try:
+        return lib.snd_strerror(r).decode('utf8', 'replace')
+    except Exception:
+        return 'cod %d' % r
+
+
+names, notes = [], []
+
+
+def add(n):
+    if n and n not in names and n != 'null':
+        names.append(n)
+
+
+# 1) the name hints (IOID: none = both ways, Input = capture)
+try:
+    hints = ctypes.POINTER(c_void_p)()
+    if lib.snd_device_name_hint(-1, b'pcm', ctypes.byref(hints)) == 0:
+        i, hl = 0, []
+        while hints[i]:
+            def g(k):
+                p = lib.snd_device_name_get_hint(hints[i], k)
+                return ctypes.string_at(p).decode('utf8', 'replace') if p else None
+            n, io = g(b'NAME'), g(b'IOID')
+            hl.append((n or '?') + ('' if io is None else '[' + io + ']'))
+            if io in (None, 'Input'):
+                add(n)
+            i += 1
+        emit({'info': 'nume ALSA: ' + ' '.join(hl)[:700]})
+except Exception as e:
+    emit({'info': 'nume ALSA: ' + str(e)})
+
+# 2) pcm.<name> in the configuration files
+conf = []
+for f in ['/etc/asound.conf', '/usr/share/alsa/asound.conf'] + sorted(glob.glob('/etc/alsa/conf.d/*.conf') + glob.glob('/usr/share/alsa/alsa.conf.d/*.conf') + glob.glob('/etc/asound*.conf')):
+    try:
+        t = open(f, errors='replace').read()
+    except Exception:
+        continue
+    found = re.findall(r'^\s*pcm\.!?([A-Za-z0-9_]+)', t, re.M) + re.findall(r'^\s*pcm\s*\{[^}]*?^\s*!?([A-Za-z0-9_]+)\s*\{', t, re.M | re.S)
+    conf.append(os.path.basename(f) + ': ' + (' '.join(found) or '-'))
+    for n in found:
+        add(n)
+emit({'info': 'configurare ALSA: ' + ('  |  '.join(conf) or 'niciun fisier')[:700]})
+
+# 3) the hw capture devices
+try:
+    for l in open('/proc/asound/pcm').read().split('\n'):
+        m = re.match(r'^(\d+)-(\d+):.*capture', l)
+        if m:
+            add('hw:%d,%d' % (int(m.group(1)), int(m.group(2))))
+except Exception:
+    pass
+names = names[:16]
+emit({'info': 'incerc: ' + ' '.join(names)})
+
+TRY = [(2, 48000), (1, 48000), (1, 16000), (2, 16000), (4, 16000), (4, 48000), (6, 16000), (8, 16000), (8, 48000), (1, 8000)]
+results = {}
+
+
+def rec(i, name):
+    pcm, last = c_void_p(), ''
+    for ch, rate in TRY:
+        r = lib.snd_pcm_open(ctypes.byref(pcm), name.encode(), 1, 1)   # capture, non-blocking open
+        if r < 0:
+            results[name] = {'dev': name, 'err': 'deschidere: ' + err(r)}
+            return
+        lib.snd_pcm_nonblock(pcm, 0)
+        r = lib.snd_pcm_set_params(pcm, 2, 3, ch, rate, 1, 500000)       # S16_LE, RW interleaved
+        if r == 0:
+            break
+        last = err(r)
+        lib.snd_pcm_close(pcm)
+        pcm = c_void_p()
+    else:
+        results[name] = {'dev': name, 'err': 'nu accepta formatul: ' + last}
+        return
+    results[name] = {'dev': name, 'err': 'fara date (asteapta)', 'ch': ch, 'rate': rate}
+    want, got, chunk = int(SECS * rate), 0, rate // 10
+    buf = ctypes.create_string_buffer(chunk * ch * 2)
+    f = os.path.join(OUT, 'mic-%d.raw' % i)
+    with open(f, 'wb') as out:
+        t0 = time.time()
+        while got < want and time.time() - t0 < SECS + 2:
+            n = lib.snd_pcm_readi(pcm, buf, chunk)
+            if n < 0:
+                if lib.snd_pcm_recover(pcm, int(n), 1) < 0:
+                    results[name] = {'dev': name, 'err': 'citire: ' + err(int(n)), 'ch': ch, 'rate': rate}
+                    break
+                continue
+            out.write(buf.raw[:n * ch * 2])
+            got += n
+    lib.snd_pcm_close(pcm)
+    if got:
+        results[name] = {'dev': name, 'ok': True, 'ch': ch, 'rate': rate, 'file': f, 'frames': got}
+
+
+ths = []
+for i, n in enumerate(names):
+    t = threading.Thread(target=rec, args=(i, n))
+    t.daemon = True
+    t.start()
+    ths.append(t)
+end = time.time() + SECS + 4
+for t in ths:
+    t.join(max(0.0, end - time.time()))
+for n in names:
+    emit(results.get(n) or {'dev': n, 'err': 'blocat la deschidere'})
+os._exit(0)

@@ -1182,6 +1182,7 @@ setInterval(function () {
 // microphones (ALSA capture devices, PulseAudio sources) and record 4 s from all of them at once; the loudest
 // recording becomes MEDIA/mictest.wav (48 kHz stereo, raised to a clear level) for the app to play back.
 var MIC_SECS = 4, micLast = 0;
+var MICREC_SRC = "#!/usr/bin/env python3\n\"\"\"micrec.py - records from every ALSA capture device the car has, through its own libasound (no arecord on the car).\n\n  micrec.py <seconds> <out_dir>\n\nDevices: the PCM name hints, the pcm.<name> definitions of the ALSA configuration files and the hw: capture devices\nof /proc/asound/pcm; each opened for capture (non-blocking open: a busy one says so at once), the first of a few\nchannel / rate pairs it takes, all at the same time. Prints JSON lines: {\"info\": ...} and one result per device\n{\"dev\", \"ok\", \"ch\", \"rate\", \"file\", \"frames\"} or {\"dev\", \"err\"}.\n\"\"\"\nimport ctypes, glob, json, os, re, sys, threading, time\n\nSECS = float(sys.argv[1])\nOUT = sys.argv[2]\n\n\ndef emit(o):\n    sys.stdout.write(json.dumps(o) + '\\n')\n    sys.stdout.flush()\n\n\nlib, where = None, ''\nfor n in ['libasound.so.2', 'libasound.so'] + sorted(glob.glob('/usr/lib*/libasound.so*') + glob.glob('/lib*/libasound.so*') + glob.glob('/usr/lib/*/libasound.so*')):\n    try:\n        lib = ctypes.CDLL(n)\n        where = n\n        break\n    except OSError:\n        pass\nif not lib:\n    emit({'info': 'libasound: nu exista pe masina'})\n    sys.exit(0)\nemit({'info': 'libasound: ' + where})\n\nc_void_p, c_char_p, c_int, c_long, c_uint = ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_long, ctypes.c_uint\nlib.snd_strerror.restype = c_char_p\nlib.snd_strerror.argtypes = [c_int]\nlib.snd_pcm_open.argtypes = [ctypes.POINTER(c_void_p), c_char_p, c_int, c_int]\nlib.snd_pcm_set_params.argtypes = [c_void_p, c_int, c_int, c_uint, c_uint, c_int, c_uint]\nlib.snd_pcm_readi.argtypes = [c_void_p, c_void_p, c_long]\nlib.snd_pcm_readi.restype = c_long\nlib.snd_pcm_recover.argtypes = [c_void_p, c_int, c_int]\nlib.snd_pcm_close.argtypes = [c_void_p]\nlib.snd_pcm_nonblock.argtypes = [c_void_p, c_int]\nlib.snd_device_name_get_hint.restype = c_void_p\nlib.snd_device_name_get_hint.argtypes = [c_void_p, c_char_p]\n\n\ndef err(r):\n    try:\n        return lib.snd_strerror(r).decode('utf8', 'replace')\n    except Exception:\n        return 'cod %d' % r\n\n\nnames, notes = [], []\n\n\ndef add(n):\n    if n and n not in names and n != 'null':\n        names.append(n)\n\n\n# 1) the name hints (IOID: none = both ways, Input = capture)\ntry:\n    hints = ctypes.POINTER(c_void_p)()\n    if lib.snd_device_name_hint(-1, b'pcm', ctypes.byref(hints)) == 0:\n        i, hl = 0, []\n        while hints[i]:\n            def g(k):\n                p = lib.snd_device_name_get_hint(hints[i], k)\n                return ctypes.string_at(p).decode('utf8', 'replace') if p else None\n            n, io = g(b'NAME'), g(b'IOID')\n            hl.append((n or '?') + ('' if io is None else '[' + io + ']'))\n            if io in (None, 'Input'):\n                add(n)\n            i += 1\n        emit({'info': 'nume ALSA: ' + ' '.join(hl)[:700]})\nexcept Exception as e:\n    emit({'info': 'nume ALSA: ' + str(e)})\n\n# 2) pcm.<name> in the configuration files\nconf = []\nfor f in ['/etc/asound.conf', '/usr/share/alsa/asound.conf'] + sorted(glob.glob('/etc/alsa/conf.d/*.conf') + glob.glob('/usr/share/alsa/alsa.conf.d/*.conf') + glob.glob('/etc/asound*.conf')):\n    try:\n        t = open(f, errors='replace').read()\n    except Exception:\n        continue\n    found = re.findall(r'^\\s*pcm\\.!?([A-Za-z0-9_]+)', t, re.M) + re.findall(r'^\\s*pcm\\s*\\{[^}]*?^\\s*!?([A-Za-z0-9_]+)\\s*\\{', t, re.M | re.S)\n    conf.append(os.path.basename(f) + ': ' + (' '.join(found) or '-'))\n    for n in found:\n        add(n)\nemit({'info': 'configurare ALSA: ' + ('  |  '.join(conf) or 'niciun fisier')[:700]})\n\n# 3) the hw capture devices\ntry:\n    for l in open('/proc/asound/pcm').read().split('\\n'):\n        m = re.match(r'^(\\d+)-(\\d+):.*capture', l)\n        if m:\n            add('hw:%d,%d' % (int(m.group(1)), int(m.group(2))))\nexcept Exception:\n    pass\nnames = names[:16]\nemit({'info': 'incerc: ' + ' '.join(names)})\n\nTRY = [(2, 48000), (1, 48000), (1, 16000), (2, 16000), (4, 16000), (4, 48000), (6, 16000), (8, 16000), (8, 48000), (1, 8000)]\nresults = {}\n\n\ndef rec(i, name):\n    pcm, last = c_void_p(), ''\n    for ch, rate in TRY:\n        r = lib.snd_pcm_open(ctypes.byref(pcm), name.encode(), 1, 1)   # capture, non-blocking open\n        if r < 0:\n            results[name] = {'dev': name, 'err': 'deschidere: ' + err(r)}\n            return\n        lib.snd_pcm_nonblock(pcm, 0)\n        r = lib.snd_pcm_set_params(pcm, 2, 3, ch, rate, 1, 500000)       # S16_LE, RW interleaved\n        if r == 0:\n            break\n        last = err(r)\n        lib.snd_pcm_close(pcm)\n        pcm = c_void_p()\n    else:\n        results[name] = {'dev': name, 'err': 'nu accepta formatul: ' + last}\n        return\n    results[name] = {'dev': name, 'err': 'fara date (asteapta)', 'ch': ch, 'rate': rate}\n    want, got, chunk = int(SECS * rate), 0, rate // 10\n    buf = ctypes.create_string_buffer(chunk * ch * 2)\n    f = os.path.join(OUT, 'mic-%d.raw' % i)\n    with open(f, 'wb') as out:\n        t0 = time.time()\n        while got < want and time.time() - t0 < SECS + 2:\n            n = lib.snd_pcm_readi(pcm, buf, chunk)\n            if n < 0:\n                if lib.snd_pcm_recover(pcm, int(n), 1) < 0:\n                    results[name] = {'dev': name, 'err': 'citire: ' + err(int(n)), 'ch': ch, 'rate': rate}\n                    break\n                continue\n            out.write(buf.raw[:n * ch * 2])\n            got += n\n    lib.snd_pcm_close(pcm)\n    if got:\n        results[name] = {'dev': name, 'ok': True, 'ch': ch, 'rate': rate, 'file': f, 'frames': got}\n\n\nths = []\nfor i, n in enumerate(names):\n    t = threading.Thread(target=rec, args=(i, n))\n    t.daemon = True\n    t.start()\n    ths.append(t)\nend = time.time() + SECS + 4\nfor t in ths:\n    t.join(max(0.0, end - time.time()))\nfor n in names:\n    emit(results.get(n) or {'dev': n, 'err': 'blocat la deschidere'})\nos._exit(0)\n";
 var mic = { state: 'nefacut', at: 0, info: [], results: [], file: '', best: '' };
 function micWhich(n) {
   var ds = ['/usr/bin', '/bin', '/usr/sbin', '/sbin', '/usr/local/bin', '/opt/bin'];
@@ -1252,13 +1253,24 @@ function micTest() {
   mic.info.push('/dev/snd: ' + (snd.join(' ') || 'nimic').slice(0, 300));
   var procs = []; try { fs.readdirSync('/proc').forEach(function (p) { if (/^\d+$/.test(p)) { var c = micRead('/proc/' + p + '/comm').trim(); if (/pulse|pipewire|audio|speech|sds|nuance|cerence|hfp|phone|tel|asr|vr/i.test(c) && procs.indexOf(c) < 0) procs.push(c); } }); } catch (e) { /* */ }
   mic.info.push('procese de sunet: ' + (procs.join(' ') || '-').slice(0, 400));
+  try {
+    fs.readdirSync('/proc').forEach(function (p) {
+      if (!/^\d+$/.test(p)) return;
+      var c = micRead('/proc/' + p + '/comm').trim();
+      if (!/^(AudioDSP|handsfreeaudio|speechd|telephonymanage|AudioManager)/.test(c)) return;
+      var dev = {}, socks = 0, shm = {};
+      try { fs.readdirSync('/proc/' + p + '/fd').forEach(function (f) { var l = ''; try { l = fs.readlinkSync('/proc/' + p + '/fd/' + f); } catch (e) { return; } if (/^socket:/.test(l)) socks++; else if (/^\/dev\/(shm|mqueue)\//.test(l)) shm[l.replace(/^\/dev\//, '')] = 1; else if (/^\/dev\//.test(l)) dev[l.replace(/^\/dev\//, '')] = 1; }); } catch (e) { /* */ }
+      mic.info.push(c + ' (' + p + '): ' + (micRead('/proc/' + p + '/cmdline').replace(/\0/g, ' ').trim().slice(0, 120)) + '  ·  deschise: ' + (Object.keys(dev).join(' ') || '-') + (Object.keys(shm).length ? '  ·  shm: ' + Object.keys(shm).join(' ') : '') + '  ·  ' + socks + ' socketuri');
+    });
+  } catch (e) { /* */ }
+  ['pcm2c', 'pcm3c'].forEach(function (d) { var st = micRead('/proc/asound/card0/' + d + '/sub0/status').trim().replace(/\s+/g, ' '), hp = micRead('/proc/asound/card0/' + d + '/sub0/hw_params').trim().replace(/\s+/g, ' '); if (st) mic.info.push(d + ': ' + st.slice(0, 160) + (hp && hp !== 'closed' ? '  ·  ' + hp.slice(0, 160) : '')); });
   var devs = micDevices();
   mic.info.push('dispozitive de inregistrare ALSA: ' + (devs.length ? devs.map(function (d) { return 'hw:' + d.c + ',' + d.d + ' ' + d.name; }).join(' | ') : 'niciunul').slice(0, 600));
   var jobs = [];
   function finish() {
     var best = null;
     mic.results.forEach(function (r) { if (r.ok && (!best || r.rms > best.rms)) best = r; });
-    if (!best) { mic.state = jobs.length ? 'nicio inregistrare reusita' : 'nu am gasit microfoane'; return; }
+    if (!best) { mic.state = jobs.length || mic.results.length ? 'nicio inregistrare reusita' : 'nu am gasit microfoane'; mic.t = Date.now(); return; }
     try {
       var w = micWav(best.buf, best.ch, best.rate, best.chan);
       fs.writeFileSync(MEDIA + '/mictest.wav', w.wav, { mode: 420 }); fs.chmodSync(MEDIA + '/mictest.wav', 420);
@@ -1306,6 +1318,32 @@ function micTest() {
       next();
     });
   });
+  if (!arec) {
+    if (!tools || !tools.python) { try { tools = findTools(); } catch (e) { /* */ } }
+    var py = tools && tools.python;
+    mic.info.push('python (libasound): ' + (py || 'nu'));
+    if (py) probes.push(function (next) {
+      try { fs.writeFileSync('/run/ytp-player/micrec.py', MICREC_SRC, { mode: 420 }); } catch (e) { mic.info.push('micrec.py: ' + e.message); return next(); }
+      mic.state = 'inregistrez ' + MIC_SECS + ' s: vorbeste acum!';
+      micRun(py, ['-I', '/run/ytp-player/micrec.py', String(MIC_SECS), '/run/ytp-player'], (MIC_SECS + 12) * 1000, function (code, out, err) {
+        out.split('\n').forEach(function (l) {
+          var o = null; try { o = JSON.parse(l); } catch (e) { return; }
+          if (o.info) { mic.info.push(String(o.info)); return; }
+          if (!o.dev) return;
+          var r = { dev: o.dev, ok: false, ch: o.ch || 0, rate: o.rate || 0 };
+          var b = null; if (o.ok && o.file) { try { b = fs.readFileSync(o.file); fs.unlinkSync(o.file); } catch (e) { /* */ } }
+          if (b && b.length > o.ch * 2 * 100) {
+            var L = micLevels(b, o.ch);
+            r.ok = true; r.buf = b; r.chan = L.best; r.rms = L.rms[L.best];
+            r.levels = L.rms.map(function (v, c) { return 'c' + (c + 1) + ' ' + (20 * Math.log10(v || 1e-6)).toFixed(0) + 'dB/varf ' + Math.round(L.peak[c] * 100) + '%'; }).join(' ');
+          } else r.err = o.err || 'gol';
+          mic.results.push(r);
+        });
+        if (code && !mic.results.length) mic.info.push('micrec: cod ' + code + ' ' + err.trim().split('\n').slice(-2).join(' ').slice(0, 200));
+        next();
+      });
+    });
+  }
   if (!arec && gst) devs.forEach(function (d) {
     var f = '/run/ytp-player/mic-g' + d.c + '-' + d.d + '.raw';
     record('gst hw:' + d.c + ',' + d.d + ' ' + d.name, gst, ['-q', 'alsasrc', 'device=hw:' + d.c + ',' + d.d, 'num-buffers=' + (MIC_SECS * 100), 'blocksize=1920', '!', 'audioconvert', '!', 'audioresample', '!', 'audio/x-raw,format=S16LE,rate=48000,channels=2', '!', 'filesink', 'location=' + f], 2, 48000, f);
@@ -1332,7 +1370,7 @@ setInterval(function () {
 }, 1000);
 
 setInterval(function () {
-  status({ version: '0.25.0', mic: { state: mic.state, at: mic.at, t: mic.t, info: mic.info, results: mic.results, file: mic.file, best: mic.best }, uncaught: uncaught, ytdlp: { ver: tools && tools.ytdlpVer, file: tools && tools.ytdlp, state: upd.state, latest: upd.latest, note: upd.note, checked: upd.checked }, saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.26.0', mic: { state: mic.state, at: mic.at, t: mic.t, info: mic.info, results: mic.results, file: mic.file, best: mic.best }, uncaught: uncaught, ytdlp: { ver: tools && tools.ytdlpVer, file: tools && tools.ytdlp, state: upd.state, latest: upd.latest, note: upd.note, checked: upd.checked }, saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 var uncaught = '';
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); uncaught = new Date().toTimeString().slice(0, 8) + ' ' + String(e && e.stack || e).split('\n').slice(0, 3).join(' | ').slice(0, 300); });
