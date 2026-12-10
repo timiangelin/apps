@@ -29,11 +29,18 @@ class Log:
     def __init__(self, job):
         self.job = job
 
+    def _stop(self):
+        # a job given up by the service (cancelled, or past its time) stops at its next line of log
+        if self.job and CUR['job'] == self.job and CANCEL.is_set():
+            raise Cancel()
+
     def debug(self, m):
+        self._stop()
         if not str(m).startswith('[debug] '):
             emit(ev='log', job=self.job, line=str(m)[:400])
 
     def info(self, m):
+        self._stop()
         emit(ev='log', job=self.job, line=str(m)[:400])
 
     def warning(self, m):
@@ -131,7 +138,11 @@ def cover_of(ydl, vid):
 def do_search(j):
     # 'related': YouTube's mix of a song (watch?v=ID&list=RDID), the songs a radio plays after it
     rel = j.get('op') == 'related'
-    with yt_dlp.YoutubeDL(params(j['job'], flat=True, playlist=rel)) as ydl:
+    p = params(j['job'], flat=True, playlist=rel)
+    if rel:
+        # a mix never ends (YouTube adds songs page after page): only its first 30
+        p['playlistend'] = 30
+    with yt_dlp.YoutubeDL(p) as ydl:
         info = ydl.extract_info(j['q'], download=False)
     out = []
     for e in (info or {}).get('entries') or []:

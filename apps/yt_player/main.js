@@ -277,9 +277,15 @@ mgu.run({
       var f = st && st.fetch;
       if (!ytReq || resumeWait) return;
       if (!f || f.t !== ytReq) { ytLine = 'astept componenta YT Player video (0.7.0+)...'; return; }
-      if (f.state === 'descarc' || f.state === 'caut') ytLine = (f.op === 'search' ? 'Caut... ' : 'Descarc ' + (now ? now.title : '') + '... ') + ((f.log || []).slice(-1)[0] || '');
+      if ((f.state === 'descarc' || f.state === 'caut') && f.op === 'related') ytLine = lastPlayLine + '   ·   radio: caut piese asemanatoare...';
+      else if (f.state === 'descarc' || f.state === 'caut') ytLine = (f.op === 'search' ? 'Caut... ' : 'Descarc ' + (now ? now.title : '') + '... ') + ((f.log || []).slice(-1)[0] || '');
       else if (f.state === 'eroare' && f.op === 'related') {
-        if (ytPlayed !== ytReq) { ytPlayed = ytReq; ytLine = lastPlayLine; audio.log('radio: nu am gasit piese asemanatoare (' + (f.error || '') + ')'); }
+        if (ytPlayed !== ytReq) {
+          ytPlayed = ytReq; ytLine = lastPlayLine; audio.log('radio: nu am gasit piese asemanatoare (' + (f.error || '') + ')');
+          // once more, 20 s later (a slow network), while this is still the last song
+          var rr = f.q && /v=([A-Za-z0-9_-]{11})/.exec(f.q), rid2 = rr ? rr[1] : (now && now.id);
+          if (now && now.id === rid2 && radioTries < 1) { radioTries++; setTimeout(function () { if (now && now.id === rid2 && qi >= queue.length - 1 && ytPlayed === ytReq) request('related', rid2); }, 20000); }
+        }
       }
       else if (f.state === 'eroare') {
         if (f.op === 'search') ytPlayed = ytReq;   // nothing pending: the song may move on by itself
@@ -322,7 +328,7 @@ mgu.run({
       else if (f.state === 'gata') {
         ytLine = (f.acodec || '?') + ' ' + (f.abr ? Math.round(f.abr) + ' kbps' : '') + ' ' + (f.asr ? f.asr + ' Hz' : '') + (/drc/.test(f.fmt || '') ? '   ·   volum egal' : '') + (f.saved ? '   ·   salvata in masina' : f.prefetched ? '   ·   descarcata in avans' : (f.secs ? '   ·   descarcata in ' + f.secs + ' s' : '')) + (f.parts > 1 ? '   ·   mix: partea ' + (f.part || 1) + ' / ' + f.parts : '') + (f.growing ? '   ·   pornire rapida (' + (f.secs || '?') + ' s)' + (f.grown ? ', descarcata toata' : ', se descarca restul...') : '');
         if (ytPlayed !== ytReq) {
-          ytPlayed = ytReq; skipRun = 0; botRetry = 0;
+          ytPlayed = ytReq; skipRun = 0; botRetry = 0; radioTries = 0;
           // the car's player and the cluster get the short song name and the artist (ytp-player 0.15.0+), the screen keeps the full title
           var meta = { id: f.id || (now && now.id), title: f.song || f.title || (now && now.title), artist: f.artist || f.channel || (now && now.channel) };
           var shown = { title: ytUi.clean(meta.title), channel: ytUi.clean(meta.artist) };
@@ -354,7 +360,7 @@ mgu.run({
         }
       }
     }
-    var lastPlayLine = '', enqAfter = 0, startAsk = 0, startHeard = 0;
+    var radioTries = 0, lastPlayLine = '', enqAfter = 0, startAsk = 0, startHeard = 0;
     // the song's own name, without the artist, the brackets and the noise: "Florin Salam - Esti facuta pe inima mea
     // (Bio Bio la Manele)" -> "esti facuta pe inima mea"
     function songWords(t) {
@@ -843,7 +849,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.28.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.28.1', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
