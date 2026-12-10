@@ -663,9 +663,18 @@ mgu.run({
           if (pos - b[bi] < 150) {
             var hi = beatsData.high && beatsData.high[bi], st = beatsData.strength ? beatsData.strength[bi] : 0.8;
             var col = hi && coverRgb.rgb2 ? coverRgb.rgb2 : coverRgb.rgb;
-            amb.beat(col, 55 + 45 * Math.max(0, Math.min(1, st)));
             var iv = bi + 1 < b.length ? b[bi + 1] - b[bi] : 0;
-            if (iv > amb.cycle() * 2.2) { dimAt = b[bi] + iv / 2; dimCol = col; } else dimAt = 0;
+            if (iv >= amb.cycle() * 2 + 60) {
+              // time for two frames a beat: bright on the beat, dim halfway to the next
+              amb.beat(col, 55 + 45 * Math.max(0, Math.min(1, st)));
+              dimAt = b[bi] + iv / 2; dimCol = col;
+            } else {
+              // one frame a beat only (a slow link, a fast song): bright on one beat, dim on the next - the pulse
+              // at half the tempo, every frame still landing on a beat
+              dimAt = 0;
+              if (bi % 2 === 0) amb.beat(col, 60 + 40 * Math.max(0, Math.min(1, st)));
+              else amb.beat(col, 15);
+            }
           }
           bi++;
         }
@@ -1121,7 +1130,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.37.0', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.37.1', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');
