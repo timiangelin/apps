@@ -232,7 +232,7 @@ mgu.run({
     }
     function request(op, q) {
       ytReq = Date.now(); ytOp = op;
-      try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-request.json'), JSON.stringify({ op: op, q: q, t: ytReq, fast: op === 'play' && !!settingsYT.fast, drc: settingsYT.drc !== false, keep: (op === 'search' || op === 'related') && now ? now.id : '' })); if (op !== 'related') ytLine = op === 'search' ? 'Caut "' + q + '"...' : 'Descarc...'; }
+      try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-request.json'), JSON.stringify({ op: op, q: q, t: ytReq, fast: false, drc: settingsYT.drc !== false, keep: (op === 'search' || op === 'related') && now ? now.id : '' })); if (op !== 'related') ytLine = op === 'search' ? 'Caut "' + q + '"...' : 'Descarc...'; }
       catch (e) { ytLine = 'nu pot scrie cererea: ' + e.message; }
     }
     // fromResults: a tap in the list makes that list the queue; otherwise next/auto-next stay in the queue
@@ -270,6 +270,7 @@ mgu.run({
       }
       else if (view === 'phone') { view = 'player'; viewAt = Date.now(); }
       else if (view === 'lib') { viewAt = Date.now(); tapLib(x, y); }
+      else if (view === 'eq') { viewAt = Date.now(); tapEq(x, y); }
       else if (view === 'player' && !VIDEO_ON && x >= LIB_BTN.x && x <= LIB_BTN.x + LIB_BTN.w && y >= LIB_BTN.y && y <= LIB_BTN.y + LIB_BTN.h) {
         view = 'lib'; libS.tab = 'queue'; libS.sy = queueScroll(); libS.del = false; viewAt = Date.now();
       }
@@ -419,6 +420,12 @@ mgu.run({
         ui.resultRects().forEach(function (r) { T('r' + r.i, r.x, r.y, r.w, r.h, 12); });
         return;
       }
+      if (view === 'eq') {
+        T('back', 1380, 22, 180, 58);
+        EQ_ROWS.forEach(function (r, i) { var y = EQ_Y0 + i * EQ_STEP; T('m' + i, 1080, y + 6, 90, 58, 29); T('p' + i, 1330, y + 6, 90, 58, 29); });
+        T('reset', 60, 452, 360, 58);
+        return;
+      }
       if (view === 'phone') { if (remoteState && remoteState.on) T('any', ANY_BTN.x, ANY_BTN.y, ANY_BTN.w, ANY_BTN.h); T('back', PHONE_BACK.x, PHONE_BACK.y, PHONE_BACK.w, PHONE_BACK.h); return; }
       if (view === 'lib') {
         LIB_TABS.forEach(function (t, i) { T('tab' + i, 40 + i * TAB_STEP, 22, TAB_W, 56); });
@@ -445,6 +452,50 @@ mgu.run({
         if (queue.length) T('queue', 50, 358, 500, 60, 30);
         T('phone', PHONE_BTN.x, PHONE_BTN.y, PHONE_BTN.w, PHONE_BTN.h); T('lib', LIB_BTN.x, LIB_BTN.y, LIB_BTN.w, LIB_BTN.h);
       }
+    }
+    // ---- equalizer (test): the car's own tone settings through the audio manager (GENIVI CommandControl, the
+    // same on every iDrive 7 car). Which sound property is bass and which treble is not documented: the main sink
+    // reports 2=10 and 3=10 (the middle of 0..20) and 4=0, 5=0 (balance / fader); the screen shows what the car
+    // answers, and the car's own Sound > Tone page shows which slider moved.
+    var EQ_ROWS = [[3, 'Reglaj 1 (proprietatea 3)', 0, 20], [2, 'Reglaj 2 (proprietatea 2)', 0, 20], [4, 'Reglaj 3 (proprietatea 4)', -10, 10], [5, 'Reglaj 4 (proprietatea 5)', -10, 10]];
+    var EQ_Y0 = 120, EQ_STEP = 76, eqStart = null, eqMsg = '';
+    function eqBase() { if (!eqStart) { eqStart = {}; EQ_ROWS.forEach(function (r) { var v = vol.prop(r[0]); if (typeof v === 'number') eqStart[r[0]] = v; }); } }
+    function eqSet(t, v) {
+      eqMsg = 'trimit ' + t + '=' + v + '...';
+      vol.setProp(t, v, catalog.soundPropArgs(1, t, v)).then(function (r) { eqMsg = 'raspuns: ' + JSON.stringify(r); }, function (e) { eqMsg = 'eroare: ' + (e && e.message || e); });
+    }
+    function drawEq(c) {
+      c.gradientRect(0, 0, W, H, [[0, '#2b1d3b'], [0.55, '#1e2238'], [1, '#14303a']]);
+      c.text('EGALIZATOR (test)', 60, 66, 40, '#ffffff', { literal: true });
+      c.text('Apasa + / - si uita-te in iDrive: Setari > Sunet > Ton, ce reglaj se misca.', 520, 62, 22, '#aab7c4', { literal: true });
+      c.roundRect(1380, 22, 180, 58, 29, '#ffffff1a');
+      c.text('INAPOI', 1470, 61, 28, '#ffffff', { literal: true, align: 'center' });
+      EQ_ROWS.forEach(function (r, i) {
+        var y = EQ_Y0 + i * EQ_STEP, v = vol.prop(r[0]);
+        c.roundRect(40, y, 1520, 70, 14, '#ffffff12');
+        c.text(r[1], 70, y + 46, 28, '#ffffff', { literal: true });
+        c.roundRect(1080, y + 6, 90, 58, 29, '#ffffff2a'); c.text('-', 1125, y + 50, 40, '#ffffff', { literal: true, align: 'center' });
+        c.text(typeof v === 'number' ? String(v) : '?', 1250, y + 48, 32, '#ffd23f', { literal: true, align: 'center' });
+        c.roundRect(1330, y + 6, 90, 58, 29, '#ffffff2a'); c.text('+', 1375, y + 50, 40, '#ffffff', { literal: true, align: 'center' });
+        if (eqStart && typeof eqStart[r[0]] === 'number' && v !== eqStart[r[0]]) c.text('era ' + eqStart[r[0]], 1450, y + 46, 22, '#aab7c4', { literal: true });
+      });
+      c.roundRect(60, 452, 360, 58, 29, '#922b21');
+      c.text('REVINO LA CUM ERA', 240, 491, 24, '#ffffff', { literal: true, align: 'center' });
+      var lg = vol.log();
+      c.text(fit(c, eqMsg || 'Valorile sunt cele raportate de masina.', 1080, 22), 460, 478, 22, '#f5b041', { literal: true });
+      if (lg[0]) c.text(fit(c, lg[0], 1080, 20), 460, 506, 20, '#8a93ad', { literal: true });
+    }
+    function tapEq(x, y) {
+      if (y <= 85 && x >= 1380) { view = 'lib'; return; }
+      if (y >= 452 && x <= 420) { if (eqStart) Object.keys(eqStart).forEach(function (t) { if (vol.prop(+t) !== eqStart[t]) eqSet(+t, eqStart[t]); }); return; }
+      var i = Math.floor((y - EQ_Y0) / EQ_STEP), r = EQ_ROWS[i];
+      if (!r || y < EQ_Y0) return;
+      var v = vol.prop(r[0]);
+      if (typeof v !== 'number') { eqMsg = 'masina nu a raportat proprietatea ' + r[0]; return; }
+      var d = x >= 1060 && x <= 1190 ? -1 : x >= 1310 && x <= 1440 ? 1 : 0;
+      if (!d) return;
+      var nv = Math.max(r[2], Math.min(r[3], v + d));
+      if (nv !== v) eqSet(r[0], nv);
     }
     var radioThenPlay = '', radioTries = 0, lastPlayLine = '', enqAfter = 0, startAsk = 0, startHeard = 0;
     // the song's own name, without the artist, the brackets and the noise: "Florin Salam - Esti facuta pe inima mea
@@ -600,7 +651,7 @@ mgu.run({
       ['drc', 'Volum egal intre piese (volumul stabil YouTube)'],
       ['resume', 'Reluare automata a ultimei piese la pornirea masinii'],
       ['searchRadio', 'Din cautare: dupa piesa aleasa, radio (nu alte versiuni ale ei)'],
-      ['fast', 'Pornire rapida (test: poate face o pauza in piesa)'],
+      ['eq', 'Egalizator: joase / inalte (test)'],
       ['diag', 'Diagnostic (pentru depanare: ce face playerul, descarcarea, sunetul)']
     ];
     function setVal(k) { return k === 'fast' ? !!settingsYT.fast : settingsYT[k] !== false; }
@@ -643,8 +694,8 @@ mgu.run({
           var y = LIB_Y0 + i * SET_STEP;
           c.roundRect(40, y, 1520, SET_RH, 14, '#ffffff12');
           c.text(r[1], 70, y + 39, 27, '#ffffff', { literal: true });
-          if (r[0] === 'diag') {
-            c.roundRect(1350, y + 8, 190, 42, 21, '#2e86de');
+          if (r[0] === 'diag' || r[0] === 'eq') {
+            c.roundRect(1350, y + 8, 190, 42, 21, r[0] === 'eq' ? '#8e44ad' : '#2e86de');
             c.text('DESCHIDE', 1445, y + 39, 26, '#ffffff', { literal: true, align: 'center' });
             return;
           }
@@ -714,6 +765,7 @@ mgu.run({
         if (r >= 0 && r < SETTINGS_ROWS.length) {
           var k = SETTINGS_ROWS[r][0];
           if (k === 'diag') { view = 'player'; page = 1; return; }
+          if (k === 'eq') { view = 'eq'; eqBase(); return; }
           settingsYT[k] = !setVal(k); saveSettings();
           audio.log('setare ' + k + ': ' + (settingsYT[k] ? 'DA' : 'NU'));
         }
@@ -935,6 +987,8 @@ mgu.run({
         drawPhone(c);
       } else if (page === 0 && view === 'lib') {
         drawLib(c);
+      } else if (page === 0 && view === 'eq') {
+        drawEq(c);
       } else if (page === 0 && !VIDEO_ON) {
         drawNowPlaying(c, d);
       } else if (page === 0) {
@@ -972,7 +1026,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.32.0', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.33.0', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');

@@ -187,4 +187,20 @@ function soundSurvey() {
   return out.length ? out : ['nicio interfata de sunet / ton in catalog'];
 }
 
-module.exports = { soundSurvey: soundSurvey, timeArg: timeArg, playbackSpeed: playbackSpeed, playlistItem: playlistItem, buttonEvent: buttonEvent, notes: function () { return notes.slice(); }, error: function () { return err; } };
+/** setMainSinkSoundProperty arguments (GENIVI CommandControl) for sound property type = value on sink, from the catalog. */
+var CCI = 'org.genivi.am.commandinterface.CommandControl';
+function soundPropArgs(sink, type, value) {
+  var m = method(CCI, 'setMainSinkSoundProperty');
+  if (!m || !m.inputs) return { sinkID: sink, soundProperty: { type: type, value: value } };
+  var args = {};
+  m.inputs.forEach(function (inp) {
+    var t = dtype(inp.dataRef || inp.type), ms = members(t);
+    if (/sink/i.test(inp.name) && !ms.length) { args[inp.name] = sink; return; }
+    var o = {};
+    ms.forEach(function (x) { o[x.name] = /type/i.test(x.name) ? type : /value/i.test(x.name) ? value : 0; });
+    args[inp.name] = ms.length ? o : { type: type, value: value };
+  });
+  return args;
+}
+
+module.exports = { soundPropArgs: soundPropArgs, soundSurvey: soundSurvey, timeArg: timeArg, playbackSpeed: playbackSpeed, playlistItem: playlistItem, buttonEvent: buttonEvent, notes: function () { return notes.slice(); }, error: function () { return err; } };

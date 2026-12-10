@@ -11,7 +11,7 @@ var CC = 'org.genivi.am.commandinterface.CommandControl';
 var PROP_LEVEL = 44, NOTE_LEVEL = [1, 91], SHOW_MS = 2000;
 
 function create(ctx, log) {
-  var props = null, sinkList = null;
+  var props = null, sinkList = null, pmap = {}, proxy = null, setLog = [];
   var sink = 1, level = null, levelSeen = false, raw = null, rawMax = 60, muted = false, shown = null;
 
   function show(v, max, before) {
@@ -33,6 +33,7 @@ function create(ctx, log) {
 
   if (ctx.signals && ctx.signals.proxy) {
     Promise.resolve().then(function () { return ctx.signals.proxy(CC, '1'); }).then(function (p) {
+      proxy = p;
       ctx.signals.call(p, 'getListMainSinks', {}, 4000).then(function (r) {
         var l = (r && r.listMainSinks) || [];
         sinkList = l.map(function (k) { return (k && k.sinkID) + ':' + (k && k.name); });
@@ -43,11 +44,11 @@ function create(ctx, log) {
           muted = isMuted(main.muteState);
         }
         return ctx.signals.call(p, 'getListMainSinkSoundProperties', { sinkID: sink }, 4000).then(function (sp) {
-          props = ((sp && sp.listSoundProperties) || []).map(function (k) { return k && (k.type + '=' + k.value); });
+          props = ((sp && sp.listSoundProperties) || []).map(function (k) { if (k) pmap[k.type] = k.value; return k && (k.type + '=' + k.value); });
           ((sp && sp.listSoundProperties) || []).forEach(function (k) { if (k && k.type === PROP_LEVEL && level === null && k.value >= 0 && k.value <= 100) level = k.value; });
         }, function () { /* the raw scale then */ });
       }, function (e) { log('volum: ' + (e && e.message || e)); });
-      try { ctx.signals.on(p, 'mainSinkSoundPropertyChanged', function (m) { if (m && m.soundProperty && m.soundProperty.type === PROP_LEVEL) onLevel(m.sinkID, m.soundProperty.value); }, ctx.log); } catch (e) { /* */ }
+      try { ctx.signals.on(p, 'mainSinkSoundPropertyChanged', function (m) { if (m && m.soundProperty && m.sinkID === sink) { pmap[m.soundProperty.type] = m.soundProperty.value; if (setLog.length < 30) setLog.unshift(new Date().toTimeString().slice(0, 8) + ' masina: ' + m.soundProperty.type + '=' + m.soundProperty.value); } if (m && m.soundProperty && m.soundProperty.type === PROP_LEVEL) onLevel(m.sinkID, m.soundProperty.value); }, ctx.log); } catch (e) { /* */ }
       try { ctx.signals.on(p, 'sinkNotification', function (m) { var n = m && m.notification; if (n && NOTE_LEVEL.indexOf(n.type) >= 0) onLevel(m.sinkID, n.value); }, ctx.log); } catch (e) { /* */ }
       try { ctx.signals.on(p, 'volumeChanged', function (m) { if (m) onRaw(m.sinkID, m.volume); }, ctx.log); } catch (e) { /* */ }
       try {
@@ -64,6 +65,17 @@ function create(ctx, log) {
   return {
     // the main sink's sound properties (type=value), for the diagnostic
     info: function () { return { sink: sink, sinks: sinkList, props: props }; },
+    // the equalizer: a sound property's value now (undefined: not reported), and setting one (the car answers with
+    // mainSinkSoundPropertyChanged when it took it)
+    prop: function (t) { return pmap[t]; },
+    log: function () { return setLog.slice(0, 6); },
+    setProp: function (t, v, args) {
+      if (!proxy) return Promise.reject(new Error('fara legatura cu managerul audio'));
+      return ctx.signals.call(proxy, 'setMainSinkSoundProperty', args, 4000).then(function (r) {
+        setLog.unshift(new Date().toTimeString().slice(0, 8) + ' setez ' + t + '=' + v + ': ' + JSON.stringify(r)); setLog.length = Math.min(setLog.length, 30);
+        return r;
+      }, function (e) { setLog.unshift('setez ' + t + '=' + v + ': ' + (e && e.message || e)); throw e; });
+    },
     current: function () { return shown && Date.now() <= shown.until ? shown : null; }
   };
 }
