@@ -316,7 +316,7 @@ function create(ctx) {
     onKey: function (fn) { onKey = fn; getProxy().catch(function () {}); },
     isMuted: isMuted,
     ownsAudio: ownsAudio,
-    position: function () { return muted ? muted.at : playedMs; },
+    position: function () { tick(); return muted ? muted.at : playedMs; },   // up to this moment (the beat effect)
     state: function () { return state; },
     catalogNotes: catalog.notes,
     lines: function () {

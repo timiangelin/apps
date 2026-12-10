@@ -72,7 +72,8 @@ mgu.run({
       // the live log first (newest at the top), the catalog / RideTube details after it
       var live = [];
       // first, for now: for an equalizer on every car: what the audio manager and the catalog offer
-      try { var ai = amb.info(); live.push('lumini ambientale: ' + (settingsYT.ambient ? 'DA' : 'NU') + '   ·   ' + ai.state + (ai.rgb ? '   ·   rgb ' + ai.rgb.join(',') : '') + '   ·   ' + ai.writes + ' scrieri' + (ai.lin2 ? '' : '   ·   fara LIN 2') + (ai.err ? '   ·   ' + ai.err : '')); } catch (e) { /* */ }
+      try { var ai = amb.info(); live.push('lumini ambientale: ' + (settingsYT.ambient ? 'DA' : 'NU') + '   ·   ' + ai.state + (ai.rgb ? '   ·   rgb ' + ai.rgb.join(',') : '') + '   ·   ' + ai.writes + ' scrieri, ' + ai.ms + ' ms una' + (ai.lin2 ? '' : '   ·   fara LIN 2') + (ai.err ? '   ·   ' + ai.err : '')); } catch (e) { /* */ }
+      try { var bst = playerStatus() && playerStatus().beats; live.push('ritm: ' + (settingsYT.beat ? 'DA' : 'NU') + (beatsData ? '   ·   ' + beatsData.bpm + ' BPM, ' + beatsData.beats.length + ' batai (' + beatsData.method + ', ' + beatsData.ms + ' ms)' : '   ·   fara analiza pentru piesa asta') + (bst ? '   ·   analize: ' + bst.done + (bst.busy ? ', lucreaza' : '') + (bst.err ? ', ' + bst.err : '') : '   ·   YT Player video 0.23.0+ face analiza')); } catch (e) { /* */ }
       live.push('## SUNET (pentru egalizator)');
       try {
         var vi = vol && vol.info();
@@ -201,7 +202,7 @@ mgu.run({
     var stopAt = 0, lastRecover = 0;
     var results = [], queue = [], qi = -1, now = null, endedAt = 0, wasPlaying = false, playStart = 0, playedMs = 0, lastTick = 0, viewAt = 0;
     // settings kept in the app's data folder: fast = quick start (the first seconds, the rest while it plays)
-    var settingsYT = { fast: false, radio: true, drc: true, resume: true, searchRadio: true, ambient: false };
+    var settingsYT = { fast: false, radio: true, drc: true, resume: true, searchRadio: true, ambient: false, beat: false };
     try { settingsYT = Object.assign(settingsYT, JSON.parse(fs.readFileSync(path.join(ctx.dataDir, 'yt-settings.json'), 'utf8'))); } catch (e) { /* defaults */ }
     function saveSettings() { try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-settings.json'), JSON.stringify(settingsYT)); } catch (e) { /* */ } }
     // favourites and the songs played lately (written only when they change: the car's flash)
@@ -634,9 +635,47 @@ mgu.run({
     var thumbFor = '', thumbTry = 0, coverRgb = null;
     // the interior lights in the cover's colour while our song plays (settings: off by default)
     var amb = ambientYt.create(ctx, ctx.log), ambOffSince = 0;
+    // ---- the beat effect (an option): the lights pulse on the song's beats, which YT Player video works out after
+    // the download (MEDIA/beats/<id>.json: beats in ms, their strength, the loud parts). Each frame goes out a write
+    // ahead of its beat (amb.lead()); a beat bright in the cover's colour, the loud parts in its second colour, dim
+    // between two beats when there is time for it.
+    var beatsData = null, beatsTry = 0, bi = 0, beatPos = -1, dimAt = 0, dimCol = null;
+    function loadBeats(id) {
+      if (beatsData && beatsData.id === id) return;
+      if (Date.now() - beatsTry < 2000) return;
+      beatsTry = Date.now();
+      try { var d = JSON.parse(fs.readFileSync('/run/ytp-media/beats/' + id + '.json', 'utf8')); if (d && d.beats && d.beats.length) { d.id = id; beatsData = d; bi = 0; beatPos = -1; dimAt = 0; } } catch (e) { /* not yet */ }
+    }
+    function beatActive() {
+      return !!(settingsYT.ambient && settingsYT.beat && now && !now.parts && beatsData && beatsData.id === now.id && coverRgb && coverRgb.id === now.id
+        && /STATE_PLAY/.test(audio.state()) && !audio.isMuted() && audio.ownsAudio());
+    }
+    setInterval(function () {
+      try {
+        if (!beatActive()) return;
+        var b = beatsData.beats, pos = audio.position() || 0, lead = amb.lead() + 20;
+        // a jump (seek, a new song): the next beat found again
+        if (beatPos < 0 || pos < beatPos - 300 || pos > beatPos + 1500) { bi = 0; while (bi < b.length && b[bi] < pos) bi++; dimAt = 0; }
+        beatPos = pos;
+        if (dimAt && pos + lead >= dimAt) { amb.beat(dimCol, 18); dimAt = 0; }
+        if (bi < b.length && pos + lead >= b[bi]) {
+          // a beat already well past is skipped (no stale flashes)
+          if (pos - b[bi] < 150) {
+            var hi = beatsData.high && beatsData.high[bi], st = beatsData.strength ? beatsData.strength[bi] : 0.8;
+            var col = hi && coverRgb.rgb2 ? coverRgb.rgb2 : coverRgb.rgb;
+            amb.beat(col, 55 + 45 * Math.max(0, Math.min(1, st)));
+            var iv = bi + 1 < b.length ? b[bi + 1] - b[bi] : 0;
+            if (iv > amb.cycle() * 2.2) { dimAt = b[bi] + iv / 2; dimCol = col; } else dimAt = 0;
+          }
+          bi++;
+        }
+      } catch (e) { /* the lights never stop the player */ }
+    }, 25);
     function ambientTick() {
       var st = audio.state(), playing = /STATE_PLAY/.test(st) && !audio.isMuted() && audio.ownsAudio();
       var rgb = coverRgb && now && coverRgb.id === now.id ? coverRgb.rgb : null;
+      if (settingsYT.ambient && settingsYT.beat && now) loadBeats(now.id);
+      amb.beatMode(beatActive());
       if (settingsYT.ambient && playing && rgb) { ambOffSince = 0; amb.show(rgb); return; }
       // a moment between two songs, a short pause: the colour stays; longer, or switched off: the car's own colour
       if (!settingsYT.ambient) { amb.release(); return; }
@@ -651,7 +690,7 @@ mgu.run({
         var b = fs.readFileSync('/run/ytp-media/thumb/' + id + '.rgba');
         if (b.length === THUMB_W * THUMB_H * 4) {
           rec.setImage(THUMB_ID, THUMB_W, THUMB_H, b); thumbFor = id;
-          try { coverRgb = { id: id, rgb: ambientYt.coverColour(b, THUMB_W, THUMB_H) }; } catch (e) { coverRgb = null; }
+          try { var c1 = ambientYt.coverColour(b, THUMB_W, THUMB_H); coverRgb = { id: id, rgb: c1, rgb2: ambientYt.secondColour(b, THUMB_W, THUMB_H, c1) }; } catch (e) { coverRgb = null; }
         }
       } catch (e) { /* not yet */ }
     }
@@ -689,7 +728,7 @@ mgu.run({
     var libS = { tab: 'fav', sy: 0, max: 0, del: false };   // sy: how far the list is scrolled (px)
     var LIB_TABS = [['queue', 'URMEAZA'], ['fav', 'FAVORITE'], ['recent', 'RECENTE'], ['saved', 'SALVATE'], ['set', 'SETARI']];
     var TAB_W = 255, TAB_STEP = 265;
-    var LIB_ROWS = 5, LIB_Y0 = 90, LIB_RH = 70, LIB_VIEW = 350, SET_RH = 52, SET_STEP = 57;
+    var LIB_ROWS = 5, LIB_Y0 = 90, LIB_RH = 70, LIB_VIEW = 350, SET_RH = 46, SET_STEP = 51;
     function libList() {
       if (libS.tab === 'queue') return queue;
       if (libS.tab === 'fav') return lib.fav;
@@ -703,10 +742,11 @@ mgu.run({
       ['resume', 'Reluare automata a ultimei piese la pornirea masinii'],
       ['searchRadio', 'Din cautare: dupa piesa aleasa, radio (nu alte versiuni ale ei)'],
       ['ambient', 'Luminile ambientale in culoarea copertei piesei'],
+      ['beat', 'Luminile pulseaza pe ritmul muzicii (cu luminile ambientale pornite)'],
       ['eq', 'Egalizator: joase, inalte, balans, fader'],
       ['diag', 'Diagnostic (pentru depanare: ce face playerul, descarcarea, sunetul)']
     ];
-    function setVal(k) { return k === 'fast' || k === 'ambient' ? !!settingsYT[k] : settingsYT[k] !== false; }
+    function setVal(k) { return k === 'fast' || k === 'ambient' || k === 'beat' ? !!settingsYT[k] : settingsYT[k] !== false; }
     function mmss2(sec) { sec = Math.round(+sec || 0); return sec ? Math.floor(sec / 60) + ':' + ('0' + sec % 60).slice(-2) : ''; }
     // the queue opens with the song playing second from the top (the one before it shows above)
     function queueScroll() { return Math.max(0, Math.min((qi - 1) * LIB_RH, queue.length * LIB_RH - LIB_VIEW)); }
@@ -745,15 +785,15 @@ mgu.run({
         SETTINGS_ROWS.forEach(function (r, i) {
           var y = LIB_Y0 + i * SET_STEP;
           c.roundRect(40, y, 1520, SET_RH, 14, '#ffffff12');
-          c.text(r[1], 70, y + 35, 26, '#ffffff', { literal: true });
+          c.text(r[1], 70, y + 32, 24, '#ffffff', { literal: true });
           if (r[0] === 'diag' || r[0] === 'eq') {
-            c.roundRect(1350, y + 6, 190, 40, 20, r[0] === 'eq' ? '#8e44ad' : '#2e86de');
-            c.text('DESCHIDE', 1445, y + 35, 25, '#ffffff', { literal: true, align: 'center' });
+            c.roundRect(1350, y + 5, 190, 36, 18, r[0] === 'eq' ? '#8e44ad' : '#2e86de');
+            c.text('DESCHIDE', 1445, y + 32, 23, '#ffffff', { literal: true, align: 'center' });
             return;
           }
           var v = setVal(r[0]);
-          c.roundRect(1390, y + 6, 150, 40, 20, v ? '#1f8b4c' : '#5a5f75');
-          c.text(v ? 'DA' : 'NU', 1465, y + 35, 26, '#ffffff', { literal: true, align: 'center' });
+          c.roundRect(1390, y + 5, 150, 36, 18, v ? '#1f8b4c' : '#5a5f75');
+          c.text(v ? 'DA' : 'NU', 1465, y + 32, 24, '#ffffff', { literal: true, align: 'center' });
         });
         return;
       }
@@ -1081,7 +1121,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.36.0', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.37.0', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');

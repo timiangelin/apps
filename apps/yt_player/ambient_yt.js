@@ -24,8 +24,9 @@ var HOLD_S = 60, RENEW_MS = 40000, FADE_STEPS = 3, BRIGHT = 100;
 function hex(b) { return ('0' + (b & 255).toString(16)).slice(-2).toUpperCase(); }
 function clampB(v) { return Math.max(0, Math.min(0xfe, Math.round(v))); }
 
-function frame(bus, rgb, on) {
-  return BUSES[bus].concat(on ? [0, 1, BRIGHT, clampB(rgb[0]), clampB(rgb[1]), clampB(rgb[2]), HOLD_S] : [0, 0, 0, 0, 0, 0, 0]);
+function frame(bus, rgb, on, bright, hold) {
+  var br = bright == null ? BRIGHT : Math.max(0, Math.min(100, Math.round(bright)));
+  return BUSES[bus].concat(on ? [0, 1, br, clampB(rgb[0]), clampB(rgb[1]), clampB(rgb[2]), hold || HOLD_S] : [0, 0, 0, 0, 0, 0, 0]);
 }
 // every app gets every frame from the body controller: only this write's answer (6E DID) or its refusal counts
 function accept(f) { return function (u) { return (u[0] === 0x6e && u[1] === f[0] && u[2] === f[1]) || (u[0] === 0x7f && u[1] === 0x2e); }; }
@@ -34,22 +35,24 @@ function create(ctx, log) {
   var diag = null, initing = null;
   var want = null, shown = null, lastWrite = 0, releasing = false, busy = false;
   var fails = 0, pauseUntil = 0, writes = 0, err = '', state = 'oprit', buses = [true, true];
+  var pulse = null, busMs = 200, beatOn = false, shown2 = null, lastWrite2 = 0;     // the beat's next frame (the latest wins); how long one write takes, averaged
 
   function init() {
     if (diag) return Promise.resolve(diag);
     if (!initing) initing = new (require('./kit/diag').Diag)(ctx.signals, log).init().then(function (d) { d.quiet = true; d.busyLog = false; diag = d; return d; });
     return initing;
   }
-  function write(rgb, on) {
+  function write(rgb, on, bright, hold, only) {
     return init().then(function (d) {
       if (!d.p) throw new Error(d.error || 'fara legatura de diagnoza');
       var okN = 0, chain = Promise.resolve();
       [0, 1].forEach(function (bus) {
-        if (!buses[bus]) return;
+        if (!buses[bus] || (only != null && only !== bus)) return;
         chain = chain.then(function () {
-          var f = frame(bus, rgb, on);
+          var f = frame(bus, rgb, on, bright, hold), t0 = Date.now();
           return d.physical(BDC, 0x2e, f, 1500, accept(f), { retryBaseMs: 20, maxRetries: 10 }).then(function (r) {
             writes++;
+            if (r && r[0] === 0x6e) busMs = busMs * 0.8 + (Date.now() - t0) * 0.2;
             if (r && r[0] === 0x6e) okN++;
             else if (r && r[0] === 0x7f) { err = 'BDC refuza (' + hex(r[2]) + ') pe LIN ' + (bus + 1); if (bus === 1 && r[2] === 0x31) buses[1] = false; }
             else err = 'fara raspuns de la BDC';
@@ -64,7 +67,11 @@ function create(ctx, log) {
     if (busy || Date.now() < pauseUntil) return;
     var job = null;
     if (releasing) job = { rgb: [0, 0, 0], on: false };
-    else if (want) {
+    // beat mode: the beat's frames on LIN bus 1 alone (one write: a bright beat and a dim one fit in a beat), bus 2
+    // keeps the still colour
+    else if (pulse) { job = { rgb: pulse.rgb, on: true, bright: pulse.bright, hold: 4, pulse: true, only: 0 }; pulse = null; }
+    else if (want && beatOn && buses[1] && (!shown2 || shown2.join() !== want.join() || Date.now() - lastWrite2 > RENEW_MS)) job = { rgb: want, on: true, only: 1, still2: true };
+    else if (want && !beatOn) {
       var changed = !shown || shown.join() !== want.join();
       if (changed && from && fadeK < FADE_STEPS) {
         // a short fade from the colour before: one step a write (two writes, ~0.4 s)
@@ -75,11 +82,14 @@ function create(ctx, log) {
     if (!job) return;
     busy = true;
     var target = want;
-    write(job.rgb, job.on).then(function (okN) {
+    write(job.rgb, job.on, job.bright, job.hold, job.only).then(function (okN) {
       busy = false;
       if (okN > 0) {
         fails = 0; lastWrite = Date.now();
         if (!job.on) { releasing = false; shown = null; from = null; state = 'culoarea masinii'; return; }
+        // a beat's frame: the still colour is written again once the beats stop (its hold is short)
+        if (job.pulse) { shown = null; from = null; state = 'in ritm'; return; }
+        if (job.still2) { shown2 = job.rgb.slice(); lastWrite2 = Date.now(); return; }
         state = 'aprins';
         if (target !== want) return;              // a newer colour came meanwhile: its own fade goes on
         fadeK = job.k;
@@ -90,7 +100,7 @@ function create(ctx, log) {
       }
     }, function (e) { busy = false; err = String(e && e.message || e); fails++; state = 'eroare'; if (fails >= 3) { pauseUntil = Date.now() + 20000; fails = 0; } });
   }
-  var timer = setInterval(step, 300);
+  var timer = setInterval(step, 30);
 
   return {
     show: function (rgb) {
@@ -106,7 +116,14 @@ function create(ctx, log) {
       if (shown || lastWrite) releasing = true;
     },
     active: function () { return !!want; },
-    info: function () { return { state: state, rgb: want, writes: writes, err: err, lin2: buses[1] }; },
+    // one frame of the beat effect, now (a frame still waiting is replaced: the latest wins)
+    // beat mode: only the beat's frames go out (the still colour waits); off: the still colour is written again
+    beatMode: function (on) { if (beatOn && !on) { shown = null; from = null; } if (!beatOn && on) shown2 = null; beatOn = !!on; },
+    beat: function (rgb, bright) { if (rgb) { pulse = { rgb: rgb.map(clampB), bright: bright }; releasing = false; } },
+    // how long a frame takes to reach the lights (one write a bus): the beat's lead
+    lead: function () { return busMs; },
+    cycle: function () { return busMs; },          // a beat's frame: one write (bus 1)
+    info: function () { return { state: state, rgb: want, writes: writes, err: err, lin2: buses[1], ms: Math.round(busMs) }; },
     stop: function () { clearInterval(timer); }
   };
 }
@@ -136,10 +153,44 @@ function coverColour(buf, w, h) {
     if (t > bw) { bw = t; best = i; }
   }
   if (best < 0 || wsum[best] < 2) return [254, 200, 150];
-  var c = [rs[best] / wsum[best], gs[best] / wsum[best], bs[best] / wsum[best]];
-  // vivid for LEDs: the strongest channel full, the weakest pulled down
-  var mx2 = Math.max(c[0], c[1], c[2]), mn2 = Math.min(c[0], c[1], c[2]);
-  return c.map(function (v) { var n = (v - mn2) / Math.max(1, mx2 - mn2); return Math.round(254 * Math.pow(n, 1.4)); });
+  return vivid(best);
+  function vivid(bin) {
+    var c = [rs[bin] / wsum[bin], gs[bin] / wsum[bin], bs[bin] / wsum[bin]];
+    // vivid for LEDs: the strongest channel full, the weakest pulled down
+    var mx2 = Math.max(c[0], c[1], c[2]), mn2 = Math.min(c[0], c[1], c[2]);
+    return c.map(function (v) { var n = (v - mn2) / Math.max(1, mx2 - mn2); return Math.round(254 * Math.pow(n, 1.4)); });
+  }
 }
 
-module.exports = { create: create, coverColour: coverColour };
+/** The cover's second colour, for the loud parts of the beat effect: the strongest hue at least 60 degrees from the
+ * first, else the first's opposite. */
+function secondColour(buf, w, h, first) {
+  var c = coverColourExcept(buf, w, h, first);
+  if (c) return c;
+  var f = first || [254, 0, 0];
+  return [254 - f[0], 254 - f[1], 254 - f[2]].map(function (v, i, a) { var mx = Math.max(a[0], a[1], a[2]) || 1; return Math.round(v * 254 / mx); });
+}
+function hueOf(c) {
+  var r = c[0], g = c[1], b = c[2], mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+  if (mx === mn) return -1;
+  var hh = mx === r ? ((g - b) / (mx - mn)) % 6 : mx === g ? (b - r) / (mx - mn) + 2 : (r - g) / (mx - mn) + 4;
+  return (hh * 60 + 360) % 360;
+}
+function coverColourExcept(buf, w, h, first) {
+  var fh = first ? hueOf(first) : -1, BINS = 24, ws = new Array(BINS).fill(0), rs = new Array(BINS).fill(0), gs = new Array(BINS).fill(0), bs = new Array(BINS).fill(0);
+  for (var y = 0; y < h; y += 3) for (var x = 0; x < w; x += 3) {
+    var o = (y * w + x) * 4, c = [buf[o], buf[o + 1], buf[o + 2]], mx = Math.max(c[0], c[1], c[2]), mn = Math.min(c[0], c[1], c[2]);
+    if (mx / 255 < 0.25 || (mx - mn) / (mx || 1) < 0.3) continue;
+    var hh = hueOf(c);
+    if (fh >= 0 && Math.min(Math.abs(hh - fh), 360 - Math.abs(hh - fh)) < 60) continue;
+    var bin = Math.floor(hh / 15) % BINS, wt = (mx - mn) / mx;
+    ws[bin] += wt; rs[bin] += c[0] * wt; gs[bin] += c[1] * wt; bs[bin] += c[2] * wt;
+  }
+  var best = -1, bw = 0;
+  for (var i = 0; i < BINS; i++) if (ws[i] > bw) { bw = ws[i]; best = i; }
+  if (best < 0 || ws[best] < 3) return null;
+  var cc = [rs[best] / ws[best], gs[best] / ws[best], bs[best] / ws[best]], m2 = Math.max(cc[0], cc[1], cc[2]), n2 = Math.min(cc[0], cc[1], cc[2]);
+  return cc.map(function (v) { var n = (v - n2) / Math.max(1, m2 - n2); return Math.round(254 * Math.pow(n, 1.4)); });
+}
+
+module.exports = { create: create, coverColour: coverColour, secondColour: secondColour };
