@@ -244,7 +244,10 @@ mgu.run({
       else if (view === 'phone') { view = 'player'; viewAt = Date.now(); }
       else if (view === 'lib') { viewAt = Date.now(); tapLib(x, y); }
       else if (view === 'player' && !VIDEO_ON && x >= LIB_BTN.x && x <= LIB_BTN.x + LIB_BTN.w && y >= LIB_BTN.y && y <= LIB_BTN.y + LIB_BTN.h) {
-        view = 'lib'; libS.page = 0; libS.del = false; viewAt = Date.now();
+        view = 'lib'; libS.tab = 'queue'; libS.page = queuePage(); libS.del = false; viewAt = Date.now();
+      }
+      else if (view === 'player' && !VIDEO_ON && x >= 50 && x <= 540 && y >= 365 && y <= 415 && queue.length) {
+        view = 'lib'; libS.tab = 'queue'; libS.page = queuePage(); libS.del = false; viewAt = Date.now();
       }
       else if (view === 'player' && !VIDEO_ON && now && Math.abs(x - HEART_X) <= 60 && Math.abs(y - CTRL.y) <= 60) { viewAt = Date.now(); toggleFav(now); }
       else if (view === 'player' && !VIDEO_ON && now && Math.abs(x - SAVE_X) <= 60 && Math.abs(y - CTRL.y) <= 60) { viewAt = Date.now(); saveSongs([now]); }
@@ -456,9 +459,11 @@ mgu.run({
 
     // ---- library: FAVORITE / RECENTE / SALVATE / SETARI ----
     var libS = { tab: 'fav', page: 0, del: false };
-    var LIB_TABS = [['fav', 'FAVORITE'], ['recent', 'RECENTE'], ['saved', 'SALVATE'], ['set', 'SETARI']];
+    var LIB_TABS = [['queue', 'LA RAND'], ['fav', 'FAVORITE'], ['recent', 'RECENTE'], ['saved', 'SALVATE'], ['set', 'SETARI']];
+    var TAB_W = 255, TAB_STEP = 265;
     var LIB_ROWS = 5, LIB_Y0 = 90, LIB_RH = 70;
     function libList() {
+      if (libS.tab === 'queue') return queue;
       if (libS.tab === 'fav') return lib.fav;
       if (libS.tab === 'recent') return lib.recent;
       if (libS.tab === 'saved') { var st = playerStatus(); return (st && st.saved) || []; }
@@ -472,12 +477,28 @@ mgu.run({
     ];
     function setVal(k) { return k === 'fast' ? !!settingsYT.fast : settingsYT[k] !== false; }
     function mmss2(sec) { sec = Math.round(+sec || 0); return sec ? Math.floor(sec / 60) + ':' + ('0' + sec % 60).slice(-2) : ''; }
+    function queuePage() { return qi > 0 ? Math.floor(qi / LIB_ROWS) : 0; }
+    function removeFromQueue(i) {
+      if (i === qi || !queue[i]) return;
+      queue.splice(i, 1);
+      if (i < qi) qi--;
+      else if (i === qi + 1) writePrefetch();
+      if (enqAfter > 0 && i > qi && i <= qi + enqAfter) enqAfter--;
+    }
+    // the songs after the current one in another order
+    function shuffleRest() {
+      var rest = queue.slice(qi + 1);
+      for (var i = rest.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)), t = rest[i]; rest[i] = rest[j]; rest[j] = t; }
+      queue = queue.slice(0, qi + 1).concat(rest); enqAfter = 0;
+      writePrefetch();
+      audio.log('lista amestecata');
+    }
     function drawLib(c) {
       c.gradientRect(0, 0, W, H, [[0, '#3b1d33'], [0.55, '#1e2238'], [1, '#14303a']]);
       LIB_TABS.forEach(function (t, i) {
-        var x = 40 + i * 330, on = libS.tab === t[0];
-        c.roundRect(x, 22, 310, 56, 28, on ? '#e1001a' : '#ffffff1a');
-        c.text(t[1], x + 155, 61, 28, '#ffffff', { literal: true, align: 'center' });
+        var x = 40 + i * TAB_STEP, on = libS.tab === t[0];
+        c.roundRect(x, 22, TAB_W, 56, 28, on ? '#e1001a' : '#ffffff1a');
+        c.text(t[1] + (t[0] === 'queue' && queue.length ? ' (' + queue.length + ')' : ''), x + TAB_W / 2, 61, 26, '#ffffff', { literal: true, align: 'center' });
       });
       c.roundRect(1380, 22, 180, 56, 28, '#ffffff1a');
       c.text('INAPOI', 1470, 61, 28, '#ffffff', { literal: true, align: 'center' });
@@ -495,15 +516,19 @@ mgu.run({
       if (libS.page >= pages) libS.page = pages - 1;
       var from = libS.page * LIB_ROWS;
       if (!list.length) {
-        c.text(libS.tab === 'fav' ? 'Nicio piesa favorita: apasa inima de pe ecranul piesei.' : libS.tab === 'recent' ? 'Nicio piesa ascultata inca.' :
+        c.text(libS.tab === 'queue' ? 'Lista e goala: cauta o piesa sau porneste una din Favorite.' : libS.tab === 'fav' ? 'Nicio piesa favorita: apasa inima de pe ecranul piesei.' : libS.tab === 'recent' ? 'Nicio piesa ascultata inca.' :
           'Nicio piesa salvata: apasa sageata de pe ecranul piesei sau SALVEAZA TOATE la Favorite.', 70, 200, 30, '#d5d8e0', { literal: true });
       }
       list.slice(from, from + LIB_ROWS).forEach(function (x, k) {
-        var y = LIB_Y0 + k * LIB_RH, playing = now && now.id === x.id;
+        var y = LIB_Y0 + k * LIB_RH, idx = from + k;
+        var playing = libS.tab === 'queue' ? idx === qi : (now && now.id === x.id);
+        var done = libS.tab === 'queue' && idx < qi;
         c.roundRect(40, y + 3, 1520, LIB_RH - 6, 12, playing ? '#e1001a40' : '#ffffff12');
-        c.text(fit(c, x.title || x.id, 1180, 28), 70, y + 33, 28, '#ffffff', { literal: true });
-        c.text(fit(c, (x.channel || '') + (x.duration ? '   ·   ' + mmss2(x.duration) : '') + (x.size ? '   ·   ' + (x.size / 1048576).toFixed(1) + ' MB' : ''), 1180, 22), 70, y + 60, 22, '#aab7c4', { literal: true });
-        if (libS.tab === 'saved' && libS.del) { c.roundRect(1380, y + 12, 160, 46, 23, '#922b21'); c.text('STERGE', 1460, y + 46, 26, '#ffffff', { literal: true, align: 'center' }); }
+        if (libS.tab === 'queue') c.text(playing ? '>' : String(idx + 1), 58, y + 45, 26, playing ? '#ffffff' : '#8a93ad', { literal: true });
+        c.text(fit(c, (x.title || x.id), 1180, 28), libS.tab === 'queue' ? 110 : 70, y + 33, 28, done ? '#8a93ad' : '#ffffff', { literal: true });
+        c.text(fit(c, (x.channel || '') + (x.duration ? '   ·   ' + mmss2(x.duration) : '') + (x.size ? '   ·   ' + (x.size / 1048576).toFixed(1) + ' MB' : '') + (x.radio ? '   ·   radio' : '') + (playing && libS.tab === 'queue' ? '   ·   canta acum' : ''), 1180, 22), libS.tab === 'queue' ? 110 : 70, y + 60, 22, '#aab7c4', { literal: true });
+        if (libS.tab === 'queue' && libS.del && !playing) { c.roundRect(1380, y + 12, 160, 46, 23, '#922b21'); c.text('SCOATE', 1460, y + 46, 26, '#ffffff', { literal: true, align: 'center' }); }
+        else if (libS.tab === 'saved' && libS.del) { c.roundRect(1380, y + 12, 160, 46, 23, '#922b21'); c.text('STERGE', 1460, y + 46, 26, '#ffffff', { literal: true, align: 'center' }); }
         else if (savedState(x.id) === 'gata' && libS.tab !== 'saved') c.text('salvata', 1540, y + 45, 22, '#7ddc8a', { literal: true, align: 'right' });
       });
       // bottom: pages, one action, the saving state
@@ -513,17 +538,19 @@ mgu.run({
       c.text((libS.page + 1) + ' / ' + pages, 200, by + 40, 26, '#ffffff', { literal: true, align: 'center' });
       c.roundRect(260, by, 100, 58, 29, libS.page < pages - 1 ? '#ffffff2a' : '#ffffff10');
       triangle(c, 300, by + 15, 24, 28, 1, '#ffffff');
-      var act = libS.tab === 'saved' ? (libS.del ? 'GATA CU STERSUL' : 'STERGE PIESE') : (list.length ? 'SALVEAZA TOATE IN MASINA' : '');
-      if (act) { c.roundRect(400, by, 460, 58, 29, libS.tab === 'saved' && libS.del ? '#922b21' : '#ffffff2a'); c.text(act, 630, by + 39, 24, '#ffffff', { literal: true, align: 'center' }); }
+      var act = libS.tab === 'saved' || libS.tab === 'queue' ? (libS.del ? 'GATA' : libS.tab === 'queue' ? 'SCOATE DIN LISTA' : 'STERGE PIESE') : (list.length ? 'SALVEAZA TOATE IN MASINA' : '');
+      if (act && (libS.tab !== 'queue' || list.length > 1)) { c.roundRect(400, by, 460, 58, 29, libS.del ? '#922b21' : '#ffffff2a'); c.text(act, 630, by + 39, 24, '#ffffff', { literal: true, align: 'center' }); }
+      if (libS.tab === 'queue' && list.length - qi > 2 && !libS.del) { c.roundRect(880, by, 260, 58, 29, '#ffffff2a'); c.text('AMESTECA', 1010, by + 39, 24, '#ffffff', { literal: true, align: 'center' }); }
       var st = playerStatus(), sv = st && st.saving;
       var info = !sv ? '' : sv.err ? sv.err : sv.now ? 'Se salveaza: ' + sv.now + (sv.left > 1 ? ' (inca ' + (sv.left - 1) + ')' : '') : sv.left ? 'In asteptare: ' + sv.left + ' piese' : (sv.freeMb ? 'Liber in masina: ' + sv.freeMb + ' MB' : '');
-      if (info) c.text(fit(c, info, 660, 22), 890, by + 38, 22, sv && sv.err ? '#f39c12' : '#aab7c4', { literal: true });
+      if (info && libS.tab !== 'queue') c.text(fit(c, info, 660, 22), 890, by + 38, 22, sv && sv.err ? '#f39c12' : '#aab7c4', { literal: true });
+      if (libS.tab === 'queue' && list.length) c.text(qi >= 0 ? 'Mai urmeaza ' + Math.max(0, list.length - qi - 1) + (settingsYT.radio !== false ? ', apoi radio' : '') : '', 1540, by + 38, 22, '#aab7c4', { literal: true, align: 'right' });
     }
     function tapLib(x, y) {
       if (y >= 14 && y <= 82) {
         if (x >= 1380) { view = 'player'; return; }
-        var i = Math.floor((x - 40) / 330);
-        if (i >= 0 && i < LIB_TABS.length) { libS.tab = LIB_TABS[i][0]; libS.page = 0; libS.del = false; }
+        var i = Math.floor((x - 40) / TAB_STEP);
+        if (i >= 0 && i < LIB_TABS.length) { libS.tab = LIB_TABS[i][0]; libS.page = libS.tab === 'queue' ? queuePage() : 0; libS.del = false; }
         return;
       }
       if (libS.tab === 'set') {
@@ -540,14 +567,21 @@ mgu.run({
         if (x >= 40 && x <= 140 && libS.page > 0) libS.page--;
         else if (x >= 260 && x <= 360 && libS.page < pages - 1) libS.page++;
         else if (x >= 400 && x <= 860) {
-          if (libS.tab === 'saved') libS.del = !libS.del;
+          if (libS.tab === 'saved' || libS.tab === 'queue') libS.del = !libS.del;
           else if (list.length) saveSongs(list);
         }
+        else if (x >= 880 && x <= 1140 && libS.tab === 'queue' && !libS.del && queue.length - qi > 2) shuffleRest();
         return;
       }
       var row = Math.floor((y - LIB_Y0) / LIB_RH), i2 = libS.page * LIB_ROWS + row;
       if (row < 0 || row >= LIB_ROWS || !list[i2]) return;
       if (libS.tab === 'saved' && libS.del) { delSaved(list[i2].id); return; }
+      if (libS.tab === 'queue') {
+        if (libS.del) { removeFromQueue(i2); return; }
+        if (i2 !== qi) { resume = null; playIndex(i2); }
+        else view = 'player';
+        return;
+      }
       // the list becomes the queue, from the song tapped
       queue = list.map(entry); resume = null;
       playIndex(i2);
@@ -596,7 +630,12 @@ mgu.run({
       triangle(c, CTRL.next - 30, y - 22, 32, 44, 1, col); triangle(c, CTRL.next + 2, y - 22, 32, 44, 1, col);
       // small line: place in the list, gear
       var spd = (typeof d.speed === 'number') ? Math.round(d.speed) + ' km/h' : '-- km/h';
-      c.text((qi >= 0 ? (qi + 1) + ' / ' + queue.length + '    ' : '') + spd + '    ' + (d.stage || ''), px, 400, 26, '#aab7c4', { literal: true });
+      if (qi >= 0 && queue.length) {
+        // the place in the list: a tap opens LA RAND (the songs waiting)
+        c.roundRect(px - 10, 368, 250, 44, 22, '#ffffff14');
+        c.text('LA RAND ' + (qi + 1) + ' / ' + queue.length + '  >', px + 8, 400, 24, '#ffffff', { literal: true });
+      }
+      c.text(spd + '    ' + (d.stage || ''), px + 270, 400, 24, '#aab7c4', { literal: true });
       // the phone remote's button (green while it is on)
       var ron = remoteState && remoteState.on;
       c.roundRect(PHONE_BTN.x, PHONE_BTN.y, PHONE_BTN.w, PHONE_BTN.h, PHONE_BTN.h / 2, ron ? '#1f8b4c' : '#ffffff1f');
@@ -762,7 +801,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.25.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.26.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
