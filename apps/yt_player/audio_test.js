@@ -289,6 +289,14 @@ function create(ctx) {
       });
     }).catch(function (e) { add('PLAY eroare: ' + (e && e.message || e)); return null; });
   }
+  // to a place in the song (resume after a restart of the car); the played time follows
+  function seek(ms) {
+    var ta = catalog.timeArg(ms);
+    if (!ta) return Promise.resolve(null);
+    return getProxy().then(function (p) { return ctx.signals.call(p, 'setTime', ta, 4000); })
+      .then(function (r) { playedMs = ms; add('setTime ' + Math.round(ms / 1000) + ' s ' + short(r, 30)); return r; })
+      .catch(function (e) { add('setTime eroare: ' + (e && e.message || e)); return null; });
+  }
   function isMuted() { return !!muted; }
   // our song is what the car plays now (our connection to the speakers is up, or we paused it ourselves);
   // false while the radio, a phone or USB has the speakers. Unknown (no list yet): true.
@@ -302,6 +310,7 @@ function create(ctx) {
     log: function (t) { add(t); },
     play: play,
     playPath: playPath,
+    seek: seek,
     button: button,
     onItem: function (fn) { onItem = fn; },
     onKey: function (fn) { onKey = fn; getProxy().catch(function () {}); },

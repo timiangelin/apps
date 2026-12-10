@@ -26,7 +26,9 @@ var YT_VIDEO_ID = 2;
 var THUMB_ID = 3, THUMB_W = 320, THUMB_H = 180;
 var CTRL = { prev: 860, play: 1070, next: 1280, y: 400 };
 var PHONE_BTN = { x: 60, y: 430, w: 250, h: 62 };
-var FAST_BTN = { x: 330, y: 430, w: 230, h: 62 };
+var LIB_BTN = { x: 330, y: 430, w: 230, h: 62 };
+var SAVE_X = 670, HEART_X = 1470;
+var ANY_BTN = { x: 560, y: 420, w: 420, h: 62 };
 // media player only: no video download, no picture (set true to bring the video back)
 var VIDEO_ON = false;
 rec.setVideo(YT_VIDEO_ID, '/dev/shm/mgu-video-ridetube');
@@ -137,8 +139,10 @@ mgu.run({
     });
     ctx.ui.onClick('BTN_SEARCH', function () { page = 0; view = 'keys'; viewAt = Date.now(); });
     function togglePause() {
+      if (!playingId && now && qi >= 0) { resume = null; playIndex(qi); return; }   // the last song, after a restart
       var st = audio.state();
       var playing = /STATE_PLAY/.test(st) && !audio.isMuted();
+      setTimeout(function () { saveState(!playing); }, 1500);
       audio.button(playing ? 'PAUSE' : 'PLAY').then(function (r) { if (r === 'refetch' && qi >= 0) playIndex(qi); });
     }
     ctx.ui.onClick('BTN_PAUSE', togglePause);
@@ -177,12 +181,41 @@ mgu.run({
     var stopAt = 0, lastRecover = 0;
     var results = [], queue = [], qi = -1, now = null, endedAt = 0, wasPlaying = false, playStart = 0, playedMs = 0, lastTick = 0, viewAt = 0;
     // settings kept in the app's data folder: fast = quick start (the first seconds, the rest while it plays)
-    var settingsYT = { fast: false };
+    var settingsYT = { fast: false, radio: true, drc: true, resume: true };
     try { settingsYT = Object.assign(settingsYT, JSON.parse(fs.readFileSync(path.join(ctx.dataDir, 'yt-settings.json'), 'utf8'))); } catch (e) { /* defaults */ }
     function saveSettings() { try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-settings.json'), JSON.stringify(settingsYT)); } catch (e) { /* */ } }
+    // favourites and the songs played lately (written only when they change: the car's flash)
+    var lib = { fav: [], recent: [] };
+    try { var lj = JSON.parse(fs.readFileSync(path.join(ctx.dataDir, 'yt-library.json'), 'utf8')); if (lj && Array.isArray(lj.fav)) lib.fav = lj.fav; if (lj && Array.isArray(lj.recent)) lib.recent = lj.recent; } catch (e) { /* first start */ }
+    function saveLib() { try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-library.json'), JSON.stringify(lib)); } catch (e) { audio.log('biblioteca: ' + e.message); } }
+    function entry(x) { return { id: x.id, title: x.title, channel: x.channel || x.artist || '', duration: x.duration || 0 }; }
+    function isFav(id) { return lib.fav.some(function (x) { return x.id === id; }); }
+    function toggleFav(x) {
+      if (!x || !x.id) return;
+      if (isFav(x.id)) lib.fav = lib.fav.filter(function (y) { return y.id !== x.id; });
+      else lib.fav.unshift(entry(x));
+      lib.fav = lib.fav.slice(0, 300); saveLib();
+    }
+    function addRecent(x) {
+      if (!x || !x.id) return;
+      lib.recent = [entry(x)].concat(lib.recent.filter(function (y) { return y.id !== x.id; })).slice(0, 60); saveLib();
+    }
+    // where the music was: the queue, the song, the second (resume after the car starts again)
+    var stateSavedAt = 0;
+    function saveState(playing) {
+      stateSavedAt = Date.now();
+      var off = 0;
+      if (now && now.parts && now.part > 1) for (var k = 0; k < now.part - 1; k++) off += (+now.partSecs[k] || 0) * 1000;
+      try {
+        fs.writeFileSync(path.join(ctx.dataDir, 'yt-state.json'), JSON.stringify({
+          queue: queue.slice(0, 80).map(entry), qi: qi, pos: now && now.parts && now.part > 1 ? 0 : (audio.position() || 0), id: now && now.id,
+          playing: !!playing, t: Date.now(), partOff: off
+        }));
+      } catch (e) { /* */ }
+    }
     function request(op, q) {
       ytReq = Date.now(); ytOp = op;
-      try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-request.json'), JSON.stringify({ op: op, q: q, t: ytReq, fast: op === 'play' && !!settingsYT.fast, keep: op === 'search' && now ? now.id : '' })); ytLine = op === 'search' ? 'Caut "' + q + '"...' : 'Descarc...'; }
+      try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-request.json'), JSON.stringify({ op: op, q: q, t: ytReq, fast: op === 'play' && !!settingsYT.fast, drc: settingsYT.drc !== false, keep: (op === 'search' || op === 'related') && now ? now.id : '' })); if (op !== 'related') ytLine = op === 'search' ? 'Caut "' + q + '"...' : 'Descarc...'; }
       catch (e) { ytLine = 'nu pot scrie cererea: ' + e.message; }
     }
     // fromResults: a tap in the list makes that list the queue; otherwise next/auto-next stay in the queue
@@ -205,11 +238,16 @@ mgu.run({
         var i = ui.tapResults(x, y);
         if (i >= 0) { viewAt = Date.now(); playIndex(i, true); }
       }
-      else if (view === 'phone') { view = 'player'; viewAt = Date.now(); }
-      else if (view === 'player' && !VIDEO_ON && x >= FAST_BTN.x && x <= FAST_BTN.x + FAST_BTN.w && y >= FAST_BTN.y && y <= FAST_BTN.y + FAST_BTN.h) {
-        settingsYT.fast = !settingsYT.fast; saveSettings(); viewAt = Date.now();
-        audio.log('pornire rapida: ' + (settingsYT.fast ? 'DA' : 'NU'));
+      else if (view === 'phone' && x >= ANY_BTN.x && x <= ANY_BTN.x + ANY_BTN.w && y >= ANY_BTN.y && y <= ANY_BTN.y + ANY_BTN.h) {
+        settingsYT.anywhere = !settingsYT.anywhere; saveSettings(); remoteSwitch(true); viewAt = Date.now();
       }
+      else if (view === 'phone') { view = 'player'; viewAt = Date.now(); }
+      else if (view === 'lib') { viewAt = Date.now(); tapLib(x, y); }
+      else if (view === 'player' && !VIDEO_ON && x >= LIB_BTN.x && x <= LIB_BTN.x + LIB_BTN.w && y >= LIB_BTN.y && y <= LIB_BTN.y + LIB_BTN.h) {
+        view = 'lib'; libS.page = 0; libS.del = false; viewAt = Date.now();
+      }
+      else if (view === 'player' && !VIDEO_ON && now && Math.abs(x - HEART_X) <= 60 && Math.abs(y - CTRL.y) <= 60) { viewAt = Date.now(); toggleFav(now); }
+      else if (view === 'player' && !VIDEO_ON && now && Math.abs(x - SAVE_X) <= 60 && Math.abs(y - CTRL.y) <= 60) { viewAt = Date.now(); saveSongs([now]); }
       else if (view === 'player' && !VIDEO_ON && x >= PHONE_BTN.x && x <= PHONE_BTN.x + PHONE_BTN.w && y >= PHONE_BTN.y && y <= PHONE_BTN.y + PHONE_BTN.h) {
         view = 'phone'; viewAt = Date.now(); remoteSwitch(true);
       }
@@ -228,10 +266,15 @@ mgu.run({
     });
     function ytWatch(st) {
       var f = st && st.fetch;
-      if (!ytReq) return;
+      if (!ytReq || resumeWait) return;
       if (!f || f.t !== ytReq) { ytLine = 'astept componenta YT Player video (0.7.0+)...'; return; }
       if (f.state === 'descarc' || f.state === 'caut') ytLine = (f.op === 'search' ? 'Caut... ' : 'Descarc ' + (now ? now.title : '') + '... ') + ((f.log || []).slice(-1)[0] || '');
+      else if (f.state === 'eroare' && f.op === 'related') {
+        if (ytPlayed !== ytReq) { ytPlayed = ytReq; ytLine = lastPlayLine; audio.log('radio: nu am gasit piese asemanatoare (' + (f.error || '') + ')'); }
+      }
       else if (f.state === 'eroare') {
+        if (f.op === 'search') ytPlayed = ytReq;   // nothing pending: the song may move on by itself
+        if (f.op === 'play' && resume && resume.id === (now && now.id)) { retryResume(); return; }
         ytLine = 'eroare: ' + (f.error || '') + ' ' + ((f.log || []).slice(-1)[0] || '');
         // a video YouTube will not give (unavailable, private, age-gated): skip to the next one, at most 5 in a row
         var why = ((f.log || []).join(' ') + ' ' + (f.error || ''));
@@ -247,9 +290,22 @@ mgu.run({
           playIndex(qi + 1);
         }
       }
-      else if (f.state === 'gata' && f.op === 'search') { ytLine = f.results.length + ' rezultate'; if (!results.length) results = f.results.map(function (r) { return { id: r.id, title: ytUi.clean(r.title), channel: ytUi.clean(r.channel), duration: r.duration }; }); }
+      else if (f.state === 'gata' && f.op === 'search') { ytPlayed = ytReq; ytLine = f.results.length + ' rezultate'; if (!results.length) results = f.results.map(function (r) { return { id: r.id, title: ytUi.clean(r.title), channel: ytUi.clean(r.channel), duration: r.duration }; }); }
+      else if (f.state === 'gata' && f.op === 'related') {
+        // radio: the songs YouTube plays after this one, added after the queue (not those already in it or heard lately)
+        if (ytPlayed !== ytReq) {
+          ytPlayed = ytReq; ytLine = lastPlayLine;
+          var seen = {};
+          queue.forEach(function (x) { seen[x.id] = 1; }); lib.recent.slice(0, 20).forEach(function (x) { seen[x.id] = 1; });
+          var add = (f.results || []).filter(function (r) { return r && r.id && !seen[r.id] && (!r.duration || r.duration < 1200); }).slice(0, 15)
+            .map(function (r) { return { id: r.id, title: ytUi.clean(r.title), channel: ytUi.clean(r.channel), duration: r.duration, radio: true }; });
+          queue = queue.concat(add);
+          audio.log('radio: ' + add.length + ' piese asemanatoare adaugate');
+          writePrefetch();
+        }
+      }
       else if (f.state === 'gata') {
-        ytLine = (f.acodec || '?') + ' ' + (f.abr ? Math.round(f.abr) + ' kbps' : '') + ' ' + (f.asr ? f.asr + ' Hz' : '') + (f.prefetched ? '   ·   descarcata in avans' : (f.secs ? '   ·   descarcata in ' + f.secs + ' s' : '')) + (f.parts > 1 ? '   ·   mix: partea ' + (f.part || 1) + ' / ' + f.parts : '') + (f.growing ? '   ·   pornire rapida (' + (f.secs || '?') + ' s)' + (f.grown ? ', descarcata toata' : ', se descarca restul...') : '');
+        ytLine = (f.acodec || '?') + ' ' + (f.abr ? Math.round(f.abr) + ' kbps' : '') + ' ' + (f.asr ? f.asr + ' Hz' : '') + (/drc/.test(f.fmt || '') ? '   ·   volum egal' : '') + (f.saved ? '   ·   salvata in masina' : f.prefetched ? '   ·   descarcata in avans' : (f.secs ? '   ·   descarcata in ' + f.secs + ' s' : '')) + (f.parts > 1 ? '   ·   mix: partea ' + (f.part || 1) + ' / ' + f.parts : '') + (f.growing ? '   ·   pornire rapida (' + (f.secs || '?') + ' s)' + (f.grown ? ', descarcata toata' : ', se descarca restul...') : '');
         if (ytPlayed !== ytReq) {
           ytPlayed = ytReq; skipRun = 0; botRetry = 0;
           // the car's player and the cluster get the short song name and the artist (ytp-player 0.15.0+), the screen keeps the full title
@@ -263,15 +319,67 @@ mgu.run({
           else if (now) { now.parts = 0; now.part = 0; }
           // while more parts follow, the car's player gets no next songs (it would move on to them by itself)
           meta.next = now && now.parts && now.part < now.parts ? [] : queue.slice(qi + 1, qi + 6).map(function (x) { return { id: x.id, title: x.title, artist: x.channel }; });
-          audio.playPath(f.file, meta); playingId = meta.id;
+          lastPlayLine = ytLine; enqAfter = 0;
+          // resume after a restart of the car: to the second it was at
+          var at = resume && resume.id === meta.id ? resume.pos : 0;
+          resume = null;
+          audio.playPath(f.file, meta).then(function (r) {
+            if (at > 5000 && r !== 'bad' && (!now || !now.parts)) audio.seek(at).then(function () { playedMs = at; });
+          });
+          playingId = meta.id;
+          if (now && now.id === meta.id) { if (!now.duration && f.duration) now.duration = f.duration; addRecent(now); }
+          saveState(true);
           // the next song of the queue is downloaded beforehand (ytp-player 0.11.0+), so it starts at once
-          var nx = queue.length > 1 ? queue[(qi + 1) % queue.length] : null;
-          if (nx && nx.id !== meta.id) {
-            try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-prefetch.json'), JSON.stringify({ t: Date.now(), id: nx.id, keep: meta.id })); } catch (e) { /* */ }
+          writePrefetch();
+          // radio: at the last song of the queue, YouTube's related songs are added after it
+          if (settingsYT.radio !== false && now && qi >= queue.length - 1 && !(now.parts && now.part < now.parts)) {
+            var rid = now.id;
+            setTimeout(function () { if (now && now.id === rid && qi >= queue.length - 1 && ytPlayed === ytReq) request('related', rid); }, 4000);
           }
         }
       }
     }
+    var lastPlayLine = '', enqAfter = 0;
+    function writePrefetch() {
+      var nx = queue.length > 1 ? queue[(qi + 1) % queue.length] : null;
+      if (nx && now && nx.id !== now.id) {
+        try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-prefetch.json'), JSON.stringify({ t: Date.now(), id: nx.id, keep: now.id, drc: settingsYT.drc !== false })); } catch (e) { /* */ }
+      }
+    }
+    // a song added from the phone ("+"): after the current one, after those added before it
+    function enqueue(x) {
+      var it = entry(x);
+      if (!queue.length || qi < 0 || !now) { queue = [it]; playIndex(0); return; }
+      var at = Math.min(queue.length, qi + 1 + enqAfter);
+      queue.splice(at, 0, it); enqAfter++;
+      audio.log('la rand: ' + it.title + ' (pozitia ' + (at + 1) + ')');
+      if (at === qi + 1) writePrefetch();
+    }
+    // resume at start: the last queue, the song and its second, if the music was ours when the car stopped
+    var resume = null, resumeTries = 0;
+    var resumeWait = false;
+    function retryResume() {
+      if (resumeWait) return;
+      if (!resume || resumeTries >= 12) { resume = null; ytLine = 'Nu am putut relua ultima piesa (fara internet?)'; return; }
+      resumeTries++;
+      ytLine = 'Astept internet ca sa reiau piesa... (' + resumeTries + ')';
+      var id = resume.id;
+      resumeWait = true;
+      setTimeout(function () { resumeWait = false; if (resume && resume.id === id) request('play', id); }, 15000);
+    }
+    (function loadState() {
+      var st = null;
+      try { st = JSON.parse(fs.readFileSync(path.join(ctx.dataDir, 'yt-state.json'), 'utf8')); } catch (e) { return; }
+      if (!st || !Array.isArray(st.queue) || !st.queue.length || !(st.qi >= 0) || !st.queue[st.qi]) return;
+      queue = st.queue; qi = st.qi; now = queue[qi];
+      ytLine = 'Ultima piesa: apasa play sau alege alta';
+      if (settingsYT.resume !== false && st.playing && Date.now() - st.t < 12 * 3600 * 1000) {
+        resume = { id: now.id, pos: +st.pos || 0 };
+        ytLine = 'Reiau ultima piesa...';
+        setTimeout(function () { if (resume && now && resume.id === now.id) request('play', now.id); }, 6000);
+      }
+    })();
+
     // the song ended (PLAY then STOP, not a pause): the next one in the results
     // the song really ended: it played (counted only while PLAY) close to its full length, then STOP.
     // Never while a new song is being fetched or started (the player stops briefly for each new file).
@@ -320,6 +428,129 @@ mgu.run({
     function triangle(c, x, y, w, h, dir, col) {   // dir 1: pointing right, -1: left
       var tip = x + (dir > 0 ? w : 0), back = x + (dir > 0 ? 0 : w);
       c.quad([[back, y], [tip, y + h / 2], [tip, y + h / 2], [back, y + h]], col);
+    }
+    function heart(c, x, y, r, col) {
+      c.circle(x - r * 0.55, y - r * 0.35, r * 0.62, col); c.circle(x + r * 0.55, y - r * 0.35, r * 0.62, col);
+      c.quad([[x - r * 1.12, y - r * 0.15], [x + r * 1.12, y - r * 0.15], [x, y + r * 1.1], [x, y + r * 1.1]], col);
+    }
+    function triangle2down(c, x, y, w, h, col) { c.quad([[x - w / 2, y - h], [x + w / 2, y - h], [x, y], [x, y]], col); }
+    // saved for offline (ytp-player 0.20.0+): 'gata', 'acum' (being saved), 'rand' (waiting) or ''
+    function savedState(id) {
+      var st = playerStatus();
+      if (!st || !id) return '';
+      if ((st.saved || []).some(function (x) { return x.id === id; })) return 'gata';
+      if (st.saving && st.saving.now && now && now.id === id && st.saving.now === now.title) return 'acum';
+      return savedAsk[id] && Date.now() - savedAsk[id] < 600000 ? 'acum' : '';
+    }
+    var savedAsk = {};
+    function saveSongs(list) {
+      var add = (list || []).filter(function (x) { return x && x.id; }).map(entry);
+      if (!add.length) return;
+      add.forEach(function (x) { savedAsk[x.id] = Date.now(); });
+      try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-save.json'), JSON.stringify({ t: Date.now(), add: add, drc: settingsYT.drc !== false })); audio.log('salvez in masina: ' + add.length + ' piese'); }
+      catch (e) { audio.log('salvare: ' + e.message); }
+    }
+    function delSaved(id) {
+      try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-save.json'), JSON.stringify({ t: Date.now(), del: [id] })); } catch (e) { /* */ }
+    }
+
+    // ---- library: FAVORITE / RECENTE / SALVATE / SETARI ----
+    var libS = { tab: 'fav', page: 0, del: false };
+    var LIB_TABS = [['fav', 'FAVORITE'], ['recent', 'RECENTE'], ['saved', 'SALVATE'], ['set', 'SETARI']];
+    var LIB_ROWS = 5, LIB_Y0 = 90, LIB_RH = 70;
+    function libList() {
+      if (libS.tab === 'fav') return lib.fav;
+      if (libS.tab === 'recent') return lib.recent;
+      if (libS.tab === 'saved') { var st = playerStatus(); return (st && st.saved) || []; }
+      return [];
+    }
+    var SETTINGS_ROWS = [
+      ['radio', 'Radio automat: la finalul listei continua cu piese asemanatoare'],
+      ['drc', 'Volum egal intre piese (volumul stabil YouTube)'],
+      ['resume', 'Reluare automata a ultimei piese la pornirea masinii'],
+      ['fast', 'Pornire rapida (test: poate face o pauza in piesa)']
+    ];
+    function setVal(k) { return k === 'fast' ? !!settingsYT.fast : settingsYT[k] !== false; }
+    function mmss2(sec) { sec = Math.round(+sec || 0); return sec ? Math.floor(sec / 60) + ':' + ('0' + sec % 60).slice(-2) : ''; }
+    function drawLib(c) {
+      c.gradientRect(0, 0, W, H, [[0, '#3b1d33'], [0.55, '#1e2238'], [1, '#14303a']]);
+      LIB_TABS.forEach(function (t, i) {
+        var x = 40 + i * 330, on = libS.tab === t[0];
+        c.roundRect(x, 22, 310, 56, 28, on ? '#e1001a' : '#ffffff1a');
+        c.text(t[1], x + 155, 61, 28, '#ffffff', { literal: true, align: 'center' });
+      });
+      c.roundRect(1380, 22, 180, 56, 28, '#ffffff1a');
+      c.text('INAPOI', 1470, 61, 28, '#ffffff', { literal: true, align: 'center' });
+      if (libS.tab === 'set') {
+        SETTINGS_ROWS.forEach(function (r, i) {
+          var y = LIB_Y0 + i * (LIB_RH + 8), v = setVal(r[0]);
+          c.roundRect(40, y, 1520, LIB_RH, 14, '#ffffff12');
+          c.text(r[1], 70, y + 45, 28, '#ffffff', { literal: true });
+          c.roundRect(1390, y + 12, 150, 46, 23, v ? '#1f8b4c' : '#5a5f75');
+          c.text(v ? 'DA' : 'NU', 1465, y + 46, 28, '#ffffff', { literal: true, align: 'center' });
+        });
+        return;
+      }
+      var list = libList(), pages = Math.max(1, Math.ceil(list.length / LIB_ROWS));
+      if (libS.page >= pages) libS.page = pages - 1;
+      var from = libS.page * LIB_ROWS;
+      if (!list.length) {
+        c.text(libS.tab === 'fav' ? 'Nicio piesa favorita: apasa inima de pe ecranul piesei.' : libS.tab === 'recent' ? 'Nicio piesa ascultata inca.' :
+          'Nicio piesa salvata: apasa sageata de pe ecranul piesei sau SALVEAZA TOATE la Favorite.', 70, 200, 30, '#d5d8e0', { literal: true });
+      }
+      list.slice(from, from + LIB_ROWS).forEach(function (x, k) {
+        var y = LIB_Y0 + k * LIB_RH, playing = now && now.id === x.id;
+        c.roundRect(40, y + 3, 1520, LIB_RH - 6, 12, playing ? '#e1001a40' : '#ffffff12');
+        c.text(fit(c, x.title || x.id, 1180, 28), 70, y + 33, 28, '#ffffff', { literal: true });
+        c.text(fit(c, (x.channel || '') + (x.duration ? '   ·   ' + mmss2(x.duration) : '') + (x.size ? '   ·   ' + (x.size / 1048576).toFixed(1) + ' MB' : ''), 1180, 22), 70, y + 60, 22, '#aab7c4', { literal: true });
+        if (libS.tab === 'saved' && libS.del) { c.roundRect(1380, y + 12, 160, 46, 23, '#922b21'); c.text('STERGE', 1460, y + 46, 26, '#ffffff', { literal: true, align: 'center' }); }
+        else if (savedState(x.id) === 'gata' && libS.tab !== 'saved') c.text('salvata', 1540, y + 45, 22, '#7ddc8a', { literal: true, align: 'right' });
+      });
+      // bottom: pages, one action, the saving state
+      var by = 452;
+      c.roundRect(40, by, 100, 58, 29, libS.page > 0 ? '#ffffff2a' : '#ffffff10');
+      triangle(c, 76, by + 15, 24, 28, -1, '#ffffff');
+      c.text((libS.page + 1) + ' / ' + pages, 200, by + 40, 26, '#ffffff', { literal: true, align: 'center' });
+      c.roundRect(260, by, 100, 58, 29, libS.page < pages - 1 ? '#ffffff2a' : '#ffffff10');
+      triangle(c, 300, by + 15, 24, 28, 1, '#ffffff');
+      var act = libS.tab === 'saved' ? (libS.del ? 'GATA CU STERSUL' : 'STERGE PIESE') : (list.length ? 'SALVEAZA TOATE IN MASINA' : '');
+      if (act) { c.roundRect(400, by, 460, 58, 29, libS.tab === 'saved' && libS.del ? '#922b21' : '#ffffff2a'); c.text(act, 630, by + 39, 24, '#ffffff', { literal: true, align: 'center' }); }
+      var st = playerStatus(), sv = st && st.saving;
+      var info = !sv ? '' : sv.err ? sv.err : sv.now ? 'Se salveaza: ' + sv.now + (sv.left > 1 ? ' (inca ' + (sv.left - 1) + ')' : '') : sv.left ? 'In asteptare: ' + sv.left + ' piese' : (sv.freeMb ? 'Liber in masina: ' + sv.freeMb + ' MB' : '');
+      if (info) c.text(fit(c, info, 660, 22), 890, by + 38, 22, sv && sv.err ? '#f39c12' : '#aab7c4', { literal: true });
+    }
+    function tapLib(x, y) {
+      if (y >= 14 && y <= 82) {
+        if (x >= 1380) { view = 'player'; return; }
+        var i = Math.floor((x - 40) / 330);
+        if (i >= 0 && i < LIB_TABS.length) { libS.tab = LIB_TABS[i][0]; libS.page = 0; libS.del = false; }
+        return;
+      }
+      if (libS.tab === 'set') {
+        var r = Math.floor((y - LIB_Y0) / (LIB_RH + 8));
+        if (r >= 0 && r < SETTINGS_ROWS.length) {
+          var k = SETTINGS_ROWS[r][0];
+          settingsYT[k] = !setVal(k); saveSettings();
+          audio.log('setare ' + k + ': ' + (settingsYT[k] ? 'DA' : 'NU'));
+        }
+        return;
+      }
+      var list = libList(), pages = Math.max(1, Math.ceil(list.length / LIB_ROWS));
+      if (y >= 452) {
+        if (x >= 40 && x <= 140 && libS.page > 0) libS.page--;
+        else if (x >= 260 && x <= 360 && libS.page < pages - 1) libS.page++;
+        else if (x >= 400 && x <= 860) {
+          if (libS.tab === 'saved') libS.del = !libS.del;
+          else if (list.length) saveSongs(list);
+        }
+        return;
+      }
+      var row = Math.floor((y - LIB_Y0) / LIB_RH), i2 = libS.page * LIB_ROWS + row;
+      if (row < 0 || row >= LIB_ROWS || !list[i2]) return;
+      if (libS.tab === 'saved' && libS.del) { delSaved(list[i2].id); return; }
+      // the list becomes the queue, from the song tapped
+      queue = list.map(entry); resume = null;
+      playIndex(i2);
     }
     function drawNowPlaying(c, d) {
       loadThumb();
@@ -372,9 +603,20 @@ mgu.run({
       c.roundRect(PHONE_BTN.x + 24, PHONE_BTN.y + 13, 22, 36, 5, '#ffffff');
       c.roundRect(PHONE_BTN.x + 27, PHONE_BTN.y + 17, 16, 24, 2, ron ? '#1f8b4c' : '#3a3f58');
       c.text('TELEFON', PHONE_BTN.x + 60, PHONE_BTN.y + 42, 28, '#ffffff', { literal: true });
-      // quick start switch (test)
-      c.roundRect(FAST_BTN.x, FAST_BTN.y, FAST_BTN.w, FAST_BTN.h, FAST_BTN.h / 2, settingsYT.fast ? '#1f8b4c' : '#ffffff1f');
-      c.text('RAPID: ' + (settingsYT.fast ? 'DA' : 'NU'), FAST_BTN.x + FAST_BTN.w / 2, FAST_BTN.y + 42, 28, '#ffffff', { literal: true, align: 'center' });
+      // library: favourites, recent, saved, settings
+      c.roundRect(LIB_BTN.x, LIB_BTN.y, LIB_BTN.w, LIB_BTN.h, LIB_BTN.h / 2, '#ffffff1f');
+      c.text('BIBLIOTECA', LIB_BTN.x + LIB_BTN.w / 2, LIB_BTN.y + 42, 28, '#ffffff', { literal: true, align: 'center' });
+      if (now) {
+        // heart: favourite
+        var fav = isFav(now.id);
+        c.circle(HEART_X, y, 46, fav ? '#e1001a' : '#ffffff1a');
+        heart(c, HEART_X, y + 2, 17, '#ffffff');
+        // save for offline: arrow down; a tick once saved, orange while it saves
+        var sst = savedState(now.id);
+        c.circle(SAVE_X, y, 46, sst === 'gata' ? '#1f8b4c' : sst === 'acum' ? '#b9770e' : '#ffffff1a');
+        if (sst === 'gata') { c.line(SAVE_X - 16, y + 2, SAVE_X - 4, y + 14, 6, '#ffffff'); c.line(SAVE_X - 4, y + 14, SAVE_X + 18, y - 12, 6, '#ffffff'); }
+        else { c.fillRect(SAVE_X - 4, y - 22, 8, 22, '#ffffff'); triangle2down(c, SAVE_X, y + 12, 32, 16, '#ffffff'); c.fillRect(SAVE_X - 18, y + 18, 36, 5, '#ffffff'); }
+      }
       if (!playerStatus()) c.text('Componenta YT Player video nu ruleaza (Store > Outils)', px, 512, 18, '#f39c12', { literal: true });
     }
 
@@ -386,7 +628,7 @@ mgu.run({
     // ---- phone remote (ytp-player 0.17.0+): the switch, what the phone sees, what it asks ----
     var remoteState = null, remoteAct = 0;
     function remoteSwitch(on) {
-      try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-remote-on.json'), JSON.stringify({ on: !!on, t: Date.now() })); } catch (e) { audio.log('telefon: ' + e.message); }
+      try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-remote-on.json'), JSON.stringify({ on: !!on, anywhere: !!settingsYT.anywhere, t: Date.now() })); } catch (e) { audio.log('telefon: ' + e.message); }
     }
     function remoteTick() {
       try { remoteState = JSON.parse(fs.readFileSync('/run/ytp-player/remote.json', 'utf8')); } catch (e) { remoteState = null; }
@@ -413,24 +655,32 @@ mgu.run({
       if (a.do === 'search' && typeof a.q === 'string' && a.q) { results = []; request('search', a.q.slice(0, 200)); if (view !== 'phone') { view = 'results'; page = 0; } }
       else if (a.do === 'play' && results[a.i] && (!a.id || results[a.i].id === a.id)) playIndex(a.i, true);
       else if (a.do === 'queue' && queue[a.i] && (!a.id || queue[a.i].id === a.id)) playIndex(a.i);
+      else if (a.do === 'enqueue' && results[a.i] && (!a.id || results[a.i].id === a.id)) enqueue(results[a.i]);
       else if (a.do === 'next' && queue.length) playIndex(qi + 1);
       else if (a.do === 'prev' && queue.length) playIndex(qi - 1);
       else if (a.do === 'pause') togglePause();
     }
     function drawPhone(c) {
       c.gradientRect(0, 0, W, H, [[0, '#3b1d33'], [0.55, '#1e2238'], [1, '#14303a']]);
-      var r = remoteState, url = r && r.on && r.urls && r.urls[0] && r.token ? r.urls[0] + '#' + r.token : null;
+      var r = remoteState, any = !!settingsYT.anywhere && r && r.anywhere && r.relayUrl;
+      var url = any ? r.relayUrl : (r && r.on && r.urls && r.urls[0] && r.token ? r.urls[0] + '#' + r.token : null);
       if (url) {
-        var side = qr.draw(c, url, 70, 40, 11);
-        c.text('Telefonul ca telecomanda', 560, 110, 46, '#ffffff', { literal: true });
-        c.text('Scaneaza codul cu camera telefonului', 560, 170, 32, '#d5d8e0', { literal: true });
-        c.text('Cauti cu tastatura telefonului, alegi piesa, canta in masina.', 560, 220, 26, '#aab7c4', { literal: true });
-        c.text('Merge pe telefonul care da internet masinii (hotspot sau cablu)', 560, 280, 24, '#aab7c4', { literal: true });
-        c.text('sau pe un telefon conectat la Wi-Fi-ul masinii.', 560, 312, 24, '#aab7c4', { literal: true });
-        c.text(fit(c, url.split('#')[0], 900, 26), 560, 372, 26, '#ffd23f', { literal: true });
-        if (r.error) c.text(fit(c, 'Eroare: ' + r.error, 960, 22), 560, 410, 22, '#f39c12', { literal: true });
-        c.text('Atinge ecranul ca sa revii. Se opreste singura dupa o ora fara folosire.', 560, 470, 22, '#8a93ad', { literal: true });
-        void side;
+        qr.draw(c, url, 70, 40, url.length > 46 ? 9 : 11);
+        c.text('Telefonul ca telecomanda', 560, 100, 46, '#ffffff', { literal: true });
+        c.text('Scaneaza codul cu camera telefonului', 560, 155, 32, '#d5d8e0', { literal: true });
+        c.text('Cauti pe telefon, alegi piesa sau o pui la rand cu +, canta in masina.', 560, 200, 24, '#aab7c4', { literal: true });
+        if (any) {
+          c.text('De oriunde: orice telefon cu internet, prin ntfy.sh (gratuit).', 560, 250, 24, '#aab7c4', { literal: true });
+          c.text(fit(c, 'Stare: ' + (r.relayStatus || '...'), 960, 24), 560, 290, 24, /^legat/.test(r.relayStatus || '') ? '#7ddc8a' : '#f39c12', { literal: true });
+        } else {
+          c.text('Merge pe telefonul care da internet masinii (hotspot sau cablu)', 560, 250, 24, '#aab7c4', { literal: true });
+          c.text('sau pe un telefon conectat la Wi-Fi-ul masinii.', 560, 282, 24, '#aab7c4', { literal: true });
+        }
+        c.text(fit(c, url.split('#')[0], 900, 24), 560, 340, 24, '#ffd23f', { literal: true });
+        if (r.error && !any) c.text(fit(c, 'Eroare: ' + r.error, 960, 22), 560, 380, 22, '#f39c12', { literal: true });
+        c.roundRect(ANY_BTN.x, ANY_BTN.y, ANY_BTN.w, ANY_BTN.h, ANY_BTN.h / 2, settingsYT.anywhere ? '#1f8b4c' : '#ffffff26');
+        c.text('DE ORIUNDE: ' + (settingsYT.anywhere ? 'DA' : 'NU'), ANY_BTN.x + ANY_BTN.w / 2, ANY_BTN.y + 42, 28, '#ffffff', { literal: true, align: 'center' });
+        c.text('Atinge in alta parte ca sa revii.', 1000, 460, 22, '#8a93ad', { literal: true });
       } else {
         c.text('Telefonul ca telecomanda', 80, 120, 46, '#ffffff', { literal: true });
         c.text(r && r.error ? 'Eroare: ' + r.error : (r && r.on ? 'Pornesc... (masina are nevoie de internet de la telefon sau Wi-Fi)' : 'Pornesc... (componenta YT Player video 0.17.0+)'), 80, 190, 28, '#d5d8e0', { literal: true });
@@ -452,6 +702,7 @@ mgu.run({
           } : { at: Date.now() }));
         }
         remoteTick();
+        if (playingId && now && Date.now() - stateSavedAt > 60000) saveState(/STATE_PLAY/.test(audio.state()) && !audio.isMuted() && audio.ownsAudio());
       } catch (e) { /* next second */ }
     }
     setInterval(logicTick, 1000);
@@ -472,6 +723,8 @@ mgu.run({
         ui.drawResults(c, results, now && now.id, ytLine);
       } else if (page === 0 && view === 'phone') {
         drawPhone(c);
+      } else if (page === 0 && view === 'lib') {
+        drawLib(c);
       } else if (page === 0 && !VIDEO_ON) {
         drawNowPlaying(c, d);
       } else if (page === 0) {
@@ -509,7 +762,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.24.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.25.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {

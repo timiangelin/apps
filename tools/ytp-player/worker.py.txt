@@ -43,8 +43,13 @@ class Log:
         emit(ev='log', job=self.job, line=str(m)[:400])
 
 
-def params(job, client=True, outdir=None, hook=None, flat=False):
-    p = {'logger': Log(job), 'quiet': False, 'no_warnings': False, 'noprogress': True, 'noplaylist': True,
+# "volume egal": YouTube's stable-volume AAC (format 140-drc, loudness evened out by YouTube) where it has one
+PREF = {'drc': True}
+FMT_DRC = '140-drc/' + FMT
+
+
+def params(job, client=True, outdir=None, hook=None, flat=False, playlist=False):
+    p = {'logger': Log(job), 'quiet': False, 'no_warnings': False, 'noprogress': True, 'noplaylist': not playlist,
          'cachedir': CACHE or False, 'retries': 10, 'socket_timeout': 20, 'fixup': 'never',
          'concurrent_fragment_downloads': 4}
     if NODE:
@@ -52,7 +57,7 @@ def params(job, client=True, outdir=None, hook=None, flat=False):
     if flat:
         p['extract_flat'] = 'in_playlist'
     else:
-        p['format'] = FMT
+        p['format'] = FMT_DRC if PREF['drc'] else FMT
         if client:
             # visionos: AAC 140 over https, no PO token, no JavaScript to solve
             p['extractor_args'] = {'youtube': {'player_client': ['visionos']}}
@@ -77,7 +82,7 @@ URGENT = [0]   # searches and plays waiting (a part being fetched gives way to t
 
 def put(prio, j):
     _seq[0] += 1
-    if j.get('op') not in ('info', 'parts', 'grow'):
+    if j.get('op') not in ('info', 'parts', 'grow', 'save'):
         URGENT[0] += 1
     JOBS.put((prio, _seq[0], j))
 
@@ -124,17 +129,19 @@ def cover_of(ydl, vid):
 
 
 def do_search(j):
-    with yt_dlp.YoutubeDL(params(j['job'], flat=True)) as ydl:
+    # 'related': YouTube's mix of a song (watch?v=ID&list=RDID), the songs a radio plays after it
+    rel = j.get('op') == 'related'
+    with yt_dlp.YoutubeDL(params(j['job'], flat=True, playlist=rel)) as ydl:
         info = ydl.extract_info(j['q'], download=False)
     out = []
     for e in (info or {}).get('entries') or []:
         if e and e.get('id'):
             out.append({'id': e.get('id'), 'title': e.get('title'), 'channel': e.get('channel') or e.get('uploader'),
                         'duration': e.get('duration')})
-    emit(ev='result', job=j['job'], results=out[:20])
+    emit(ev='result', job=j['job'], results=out[:30 if rel else 20])
     emit(ev='done', job=j['job'])
     # the first results, looked up while the person reads the list
-    for r in out[:5]:
+    for r in out[:2 if rel else 5]:
         put(5, {'op': 'info', 'job': 0, 'id': r['id']})
 
 
@@ -149,7 +156,7 @@ def do_info(j):
         with yt_dlp.YoutubeDL(params(0)) as ydl:
             info = ydl.extract_info('https://www.youtube.com/watch?v=' + vid, download=False)
         if info and info.get('formats'):
-            INFOS[vid] = (time.time(), ydl.sanitize_info(info), True)
+            INFOS[vid] = (time.time(), ydl.sanitize_info(info), True, PREF['drc'])
         # a long trip: only the newest look-ups stay (each holds the clip's whole format list)
         now = time.time()
         for k in [k for k, e in INFOS.items() if now - e[0] > INFO_MAX_S]:
@@ -498,7 +505,7 @@ TURBO_CONN = 4               # connections at once
 TURBO_CHUNK = 512 * 1024     # bytes per request
 
 
-def turbo(j, pre):
+def turbo(j, pre, stop=None):
     """The clip's audio in 512 KiB ranges over 4 connections into one file; None to let yt-dlp fetch it."""
     vid, ext = pre.get('id'), pre.get('ext') or 'm4a'
     path = '%s/%s.%s' % (j['dir'], vid, ext)
@@ -527,7 +534,7 @@ def turbo(j, pre):
             try:
                 with yt_dlp.YoutubeDL(params(0)) as y2, open(tmp, 'r+b') as f:
                     rng = ranger(y2, pre['url'], hdrs)
-                    while not CANCEL.is_set() and not errs:
+                    while not (stop or CANCEL.is_set)() and not errs:
                         with lock:
                             if not chunks:
                                 return
@@ -554,7 +561,7 @@ def turbo(j, pre):
             t.start()
         for t in ths:
             t.join()
-        if CANCEL.is_set():
+        if (stop or CANCEL.is_set)():
             raise Cancel()
         if errs:
             raise RuntimeError(errs[0])
@@ -563,6 +570,10 @@ def turbo(j, pre):
         emit(ev='log', job=j['job'], line='[ytp] turbo: %d KB in %.1f s (%d conexiuni)' % (size // 1024, time.time() - t0, len(ths)))
         return path
     except Cancel:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
         raise
     except Exception as e:  # noqa: BLE001 - yt-dlp fetches it the usual way
         emit(ev='log', job=j['job'], line='[ytp] turbo nu merge (%s): descarc normal' % str(e)[:150])
@@ -578,9 +589,14 @@ def do_play(j):
     vid = vid_of(q)
     client = not j.get('fallback')
     got = {}
+    if 'drc' in j:
+        PREF['drc'] = bool(j['drc'])
+    saving = j.get('op') == 'save'
+    # a song saved for offline gives way to any song asked meanwhile (it is fetched again after it)
+    stop = (lambda: CANCEL.is_set() or URGENT[0] > 0) if saving else (lambda: CANCEL.is_set())
 
     def hook(d):
-        if CANCEL.is_set():
+        if stop():
             raise Cancel()
         if d.get('status') == 'finished':
             got['file'] = d.get('filename')
@@ -591,7 +607,7 @@ def do_play(j):
             PLAYED.clear()
         PLAYED.add(vid)
     with yt_dlp.YoutubeDL(params(j['job'], client, j['dir'], hook)) as ydl:
-        if ent and ent[2] == client and time.time() - ent[0] < INFO_MAX_S:
+        if ent and ent[2] == client and ent[3] == PREF['drc'] and time.time() - ent[0] < INFO_MAX_S:
             emit(ev='log', job=j['job'], line='[ytp] gasit deja din cautare: doar descarc')
             pre = copy.deepcopy(ent[1])
         else:
@@ -608,8 +624,8 @@ def do_play(j):
                 return
         # the whole file over several connections at once (one connection is held back by YouTube)
         info = None
-        if pre and pre.get('url') and not j.get('whole'):
-            fp = turbo(j, pre)
+        if pre and pre.get('url'):
+            fp = turbo(j, pre, stop)
             if fp:
                 info = dict(pre)
                 info['requested_downloads'] = [{'filepath': fp, 'acodec': pre.get('acodec'), 'abr': pre.get('abr'), 'asr': pre.get('asr'), 'ext': pre.get('ext') or 'm4a'}]
@@ -636,7 +652,7 @@ def do_play(j):
     emit(ev='done', job=j['job'], filepath=path, title=info.get('title'), acodec=rd.get('acodec') or info.get('acodec'),
          abr=rd.get('abr') or info.get('abr'), asr=rd.get('asr') or info.get('asr'), ext=rd.get('ext') or info.get('ext'),
          channel=info.get('channel') or info.get('uploader'), duration=info.get('duration'), id=info.get('id'), tag=tag,
-         song=song, artist=artist)
+         song=song, artist=artist, fmt=info.get('format_id'))
 
 
 def run():
@@ -652,16 +668,20 @@ def run():
         if j['op'] == 'grow':
             do_grow(j)
             continue
-        URGENT[0] -= 1
+        if j['op'] != 'save':
+            URGENT[0] -= 1
         CANCEL.clear()
         CUR['job'] = j['job']
         try:
-            if j['op'] == 'search':
+            if j['op'] in ('search', 'related'):
                 do_search(j)
             else:
                 do_play(j)
         except Cancel:
-            emit(ev='fail', job=j['job'], error='anulat')
+            if j['op'] == 'save' and not CANCEL.is_set():
+                put(4, j)                 # after the song asked meanwhile
+            else:
+                emit(ev='fail', job=j['job'], error='anulat')
         except BaseException as e:  # noqa: BLE001
             msg = str(e) or repr(e)
             emit(ev='log', job=j['job'], line='ERROR: ' + msg[:400])
@@ -683,4 +703,4 @@ for raw in sys.stdin:
         if CUR['job'] == j.get('job'):
             CANCEL.set()
         continue
-    put(0, j)
+    put(4 if j.get('op') == 'save' else 0, j)

@@ -35,7 +35,7 @@ function handle(req, res) {
     req.on('data', function (d) { body += d; if (body.length > 4096) req.destroy(); });
     req.on('end', function () {
       var o = null; try { o = JSON.parse(body); } catch (e) { /* */ }
-      if (!o || ['search', 'play', 'next', 'prev', 'pause', 'queue'].indexOf(o.do) < 0) return json(res, 400, { error: 'cerere gresita' });
+      if (!o || ['search', 'play', 'next', 'prev', 'pause', 'queue', 'enqueue'].indexOf(o.do) < 0) return json(res, 400, { error: 'cerere gresita' });
       if (Date.now() - lastDo < 700) return json(res, 429, { error: 'prea repede' });
       lastDo = Date.now();
       var a = { do: o.do };
@@ -43,7 +43,7 @@ function handle(req, res) {
         a.q = String(o.q || '').replace(/[\u0000-\u001f​-‏‪-‮]/g, ' ').trim().slice(0, 200);
         if (!a.q) return json(res, 400, { error: 'scrie ce cauti' });
       }
-      if (o.do === 'play' || o.do === 'queue') { a.i = Math.floor(Number(o.i)); a.id = String(o.id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 11); if (!(a.i >= 0)) return json(res, 400, { error: 'cerere gresita' }); }
+      if (o.do === 'play' || o.do === 'queue' || o.do === 'enqueue') { a.i = Math.floor(Number(o.i)); a.id = String(o.id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 11); if (!(a.i >= 0)) return json(res, 400, { error: 'cerere gresita' }); }
       try { act(a); } catch (e) { return json(res, 500, { error: 'nu pot trimite: ' + e.message }); }
       json(res, 200, { ok: true });
     });

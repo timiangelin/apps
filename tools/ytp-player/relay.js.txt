@@ -1,0 +1,110 @@
+'use strict';
+// MEDIA YOUTUBE remote from anywhere: the car and the phone meet on ntfy.sh (a free public message service).
+// Runs as the app's own uid (the one with internet), started by ytp-player while the remote is on with "De oriunde".
+//   stdin: {"base"} first (the secret part of both topic names), then {"now": {...}} each second (what the app shows)
+//   stdout: {"act": {...}} the phone's command | {"status": "..."} for the app's screen
+// Topics: <base>s = the car's state (published on changes only: ntfy.sh's free limits), <base>c = commands.
+var https = require('https'), http = require('http'), dns = require('dns'), fs = require('fs');
+var cfg = null, buf = '', now = null, lastSig = '', lastPub = 0, pubToday = 0, day = '', pubTimer = null, backoff = 3000;
+var ACTS = ['search', 'play', 'next', 'prev', 'pause', 'queue', 'enqueue'];
+var DAY_CAP = 220;     // state messages a day (ntfy.sh allows ~250 for a free visitor); past it only song changes
+
+function out(o) { process.stdout.write(JSON.stringify(o) + '\n'); }
+// the unit's resolver does not work for apps: the uplink's DNS servers, from its lease
+function leaseDns() {
+  try { return (JSON.parse(fs.readFileSync('/run/mgu-uplink/lease.json', 'utf8')).dns || []).filter(function (x) { return /^\d+\.\d+\.\d+\.\d+$/.test(x); }); }
+  catch (e) { return []; }
+}
+function lookup(host, opts, cb) {
+  if (typeof opts === 'function') { cb = opts; opts = {}; }
+  var r = new dns.Resolver(), s = leaseDns();
+  if (s.length) r.setServers(s);
+  r.resolve4(host, function (e, a) {
+    if (e || !a || !a.length) return dns.lookup(host, opts, cb);
+    if (opts && opts.all) return cb(null, a.map(function (x) { return { address: x, family: 4 }; }));
+    cb(null, a[0], 4);
+  });
+}
+// the server (a test may give its own: {"base", "server": "http://127.0.0.1:port"})
+function srv() { var u = cfg.server ? require('url').parse(cfg.server) : null; return u ? { mod: u.protocol === 'http:' ? http : https, host: u.hostname, port: u.port } : { mod: https, host: 'ntfy.sh' }; }
+function cut(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+function compact(n, nRes, nQ) {
+  var it = function (x) { return { id: x.id, title: cut(x.title, 70), channel: cut(x.channel, 30), duration: x.duration || 0 }; };
+  return {
+    id: n.id, title: cut(n.title, 90), channel: cut(n.channel, 40), pos: Math.round(n.pos || 0), dur: n.dur || 0, playing: !!n.playing,
+    line: cut(n.line, 80), part: n.part, parts: n.parts, qi: n.qi, results: (n.results || []).slice(0, nRes).map(it),
+    queue: (n.queue || []).slice(0, nQ).map(it), t: Date.now()
+  };
+}
+function publish(force) {
+  if (!now || !cfg) return;
+  var d = new Date().toISOString().slice(0, 10);
+  if (d !== day) { day = d; pubToday = 0; }
+  var sig = JSON.stringify([now.id, now.playing, (now.results || []).map(function (x) { return x.id; }), (now.queue || []).map(function (x) { return x.id; }), now.part]);
+  var songChange = !lastSig || JSON.parse(lastSig)[0] !== now.id;
+  var due = sig !== lastSig || (now.playing && Date.now() - lastPub > 180000) || force;
+  if (!due) return;
+  if (pubToday >= DAY_CAP && !songChange) return;
+  if (Date.now() - lastPub < 3000) { if (!pubTimer) pubTimer = setTimeout(function () { pubTimer = null; publish(); }, 3000); return; }
+  var body = JSON.stringify(compact(now, 15, 8));
+  if (body.length > 3800) body = JSON.stringify(compact(now, 8, 5));
+  if (body.length > 3800) body = JSON.stringify(compact(now, 0, 0));
+  lastSig = sig; lastPub = Date.now(); pubToday++;
+  var S = srv();
+  var req = S.mod.request({ host: S.host, port: S.port, path: '/' + cfg.base + 's', method: 'POST', lookup: lookup, timeout: 15000,
+    headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': Buffer.byteLength(body) } }, function (res) {
+    res.resume();
+    if (res.statusCode === 429) out({ status: 'ntfy.sh: prea multe mesaje azi (limita gratuita)' });
+    else if (res.statusCode >= 300) out({ status: 'ntfy.sh: HTTP ' + res.statusCode });
+    else out({ status: 'legat (' + pubToday + ' mesaje azi)' });
+  });
+  req.on('timeout', function () { req.destroy(new Error('timeout')); });
+  req.on('error', function (e) { lastSig = ''; out({ status: 'nu ajung la ntfy.sh: ' + e.message }); });
+  req.end(body);
+}
+function subscribe() {
+  var lines = '';
+  var S = srv();
+  var req = S.mod.get({ host: S.host, port: S.port, path: '/' + cfg.base + 'c/json?since=' + Math.floor(Date.now() / 1000), lookup: lookup, timeout: 120000 }, function (res) {
+    if (res.statusCode !== 200) { res.resume(); out({ status: 'ntfy.sh: HTTP ' + res.statusCode + ' la abonare' }); return again(); }
+    backoff = 3000;
+    out({ status: 'legat' });
+    publish(true);
+    res.setEncoding('utf8');
+    res.on('data', function (d) {
+      lines += d;
+      var i;
+      while ((i = lines.indexOf('\n')) >= 0) {
+        var l = lines.slice(0, i); lines = lines.slice(i + 1);
+        var m = null; try { m = JSON.parse(l); } catch (e) { continue; }
+        if (!m || m.event !== 'message' || typeof m.message !== 'string' || m.message.length > 1000) continue;
+        var o = null; try { o = JSON.parse(m.message); } catch (e) { continue; }
+        if (!o || ACTS.indexOf(o.do) < 0) continue;
+        var a = { do: o.do };
+        if (o.do === 'search') a.q = String(o.q || '').replace(/[\u0000-\u001f​-‏‪-‮]/g, ' ').trim().slice(0, 200);
+        if (o.i != null) a.i = Math.floor(Number(o.i));
+        if (o.id) a.id = String(o.id).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 11);
+        if (a.do === 'search' && !a.q) continue;
+        out({ act: a });
+      }
+    });
+    res.on('end', again);
+    res.on('error', again);
+  });
+  req.on('timeout', function () { req.destroy(new Error('timeout')); });
+  req.on('error', function (e) { out({ status: 'nu ajung la ntfy.sh: ' + e.message }); again(); });
+  var done = false;
+  function again() { if (done) return; done = true; setTimeout(subscribe, backoff); backoff = Math.min(60000, backoff * 2); }
+}
+
+process.stdin.on('data', function (d) {
+  buf += d;
+  var i;
+  while ((i = buf.indexOf('\n')) >= 0) {
+    var l = buf.slice(0, i); buf = buf.slice(i + 1);
+    var m = null; try { m = JSON.parse(l); } catch (e) { continue; }
+    if (!cfg) { if (m && /^[a-z0-9]{16,32}$/.test(m.base || '')) { cfg = m; subscribe(); } continue; }
+    if (m && m.now) { now = m.now; publish(); }
+  }
+});
+process.stdin.on('end', function () { process.exit(0); });
