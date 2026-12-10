@@ -665,17 +665,30 @@ setInterval(function () {
   if (rChild) { try { rChild.stdin.write(line); } catch (e) { /* */ } }
   if (rRelay) { try { rRelay.stdin.write(line); } catch (e) { /* */ } }
 }, 1000);
-function remoteOn(dir, uid, gid, anywhere) {
-  if (remote.on && remote.dir === dir) {
+// the codes stay the same from one start to the next (a phone that scanned once keeps working): kept on the car's
+// flash, root's only; a new pair when the app asks (COD NOU)
+var REMOTE_KEYS = '/var/opt/ytp-player/remote-key.json';
+function remoteKeys(fresh) {
+  var k = null;
+  if (!fresh) { try { k = JSON.parse(fs.readFileSync(REMOTE_KEYS, 'utf8')); } catch (e) { k = null; } }
+  if (!k || !/^[0-9a-f]{24}$/.test(k.token || '') || !/^[a-z0-9]{20}$/.test(k.base || '')) {
+    var abc = 'abcdefghijklmnopqrstuvwxyz0123456789', rb = require('crypto').randomBytes(20), base = '';
+    for (var bi = 0; bi < 20; bi++) base += abc[rb[bi] % 36];
+    k = { token: require('crypto').randomBytes(12).toString('hex'), base: base, at: Date.now() };
+    try { fs.mkdirSync('/var/opt/ytp-player', { recursive: true }); fs.writeFileSync(REMOTE_KEYS + '.tmp', JSON.stringify(k), { mode: 384 }); fs.renameSync(REMOTE_KEYS + '.tmp', REMOTE_KEYS); } catch (e) { /* this start's codes only */ }
+  }
+  return k;
+}
+function remoteOn(dir, uid, gid, anywhere, fresh) {
+  if (remote.on && remote.dir === dir && !fresh) {
     remote.until = Date.now() + REMOTE_IDLE_MS;
     if (!!anywhere !== !!remote.anywhere) { remote.anywhere = !!anywhere; stopRelay(); rRelayTries = 0; if (anywhere) startRelay(); else remote.relayStatus = ''; }
     writeRemote(); return;
   }
   remoteOff('');
   if (!tools) tools = findTools();
-  var abc = 'abcdefghijklmnopqrstuvwxyz0123456789', rb = require('crypto').randomBytes(20), base = '';
-  for (var bi = 0; bi < 20; bi++) base += abc[rb[bi] % 36];
-  remote = { on: true, dir: dir, uid: uid, gid: gid, token: require('crypto').randomBytes(12).toString('hex'), until: Date.now() + REMOTE_IDLE_MS, urls: [], anywhere: !!anywhere, base: base };
+  var keys = remoteKeys(!!fresh);
+  remote = { on: true, dir: dir, uid: uid, gid: gid, token: keys.token, until: Date.now() + REMOTE_IDLE_MS, urls: [], anywhere: !!anywhere, base: keys.base };
   rTries = 0; rRelayTries = 0;
   startRelay();
   try { remoteRules(true); } catch (e) { remote.ruleError = String(e.message || e).slice(0, 200); }
@@ -691,7 +704,7 @@ setInterval(function () {
     try { r = JSON.parse(fs.readFileSync(f, 'utf8')); st = fs.statSync(f); } catch (e) { return; }
     if (!r || !r.t || r.t <= rLastOn) return;
     rLastOn = r.t;
-    if (r.on) remoteOn(dir, st.uid, st.gid, r.anywhere === true); else remoteOff('oprit din aplicatie');
+    if (r.on) remoteOn(dir, st.uid, st.gid, r.anywhere === true, r.fresh === true); else remoteOff('oprit din aplicatie');
   });
   if (!remote.on) return;
   try { var act = fs.statSync(remote.dir + '/yt-remote.json').mtimeMs; if (act + REMOTE_IDLE_MS > remote.until) remote.until = act + REMOTE_IDLE_MS; } catch (e) { /* none yet */ }
@@ -1389,7 +1402,7 @@ setInterval(function () {
 }, 1000);
 
 setInterval(function () {
-  status({ version: '0.27.0', mic: { state: mic.state, at: mic.at, t: mic.t, info: mic.info, results: mic.results, file: mic.file, best: mic.best }, uncaught: uncaught, ytdlp: { ver: tools && tools.ytdlpVer, file: tools && tools.ytdlp, state: upd.state, latest: upd.latest, note: upd.note, checked: upd.checked }, saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.28.0', mic: { state: mic.state, at: mic.at, t: mic.t, info: mic.info, results: mic.results, file: mic.file, best: mic.best }, uncaught: uncaught, ytdlp: { ver: tools && tools.ytdlpVer, file: tools && tools.ytdlp, state: upd.state, latest: upd.latest, note: upd.note, checked: upd.checked }, saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 var uncaught = '';
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); uncaught = new Date().toTimeString().slice(0, 8) + ' ' + String(e && e.stack || e).split('\n').slice(0, 3).join(' | ').slice(0, 300); });

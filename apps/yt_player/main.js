@@ -31,7 +31,7 @@ var CTRL = { prev: 860, play: 1070, next: 1280, y: 400 };
 var PHONE_BTN = { x: 60, y: 430, w: 250, h: 62 };
 var LIB_BTN = { x: 330, y: 430, w: 230, h: 62 };
 var SAVE_X = 670, HEART_X = 1470;
-var ANY_BTN = { x: 560, y: 420, w: 420, h: 62 };
+var ANY_BTN = { x: 560, y: 420, w: 420, h: 62 }, NEW_BTN = { x: 1250, y: 420, w: 270, h: 62 };
 var DIAG_NEXT = { x: 1160, y: 22, w: 200, h: 58 }, PHONE_BACK = { x: 1010, y: 420, w: 220, h: 62 };
 var DIAG_BACK = { x: 1380, y: 22, w: 180, h: 58 }, RES_BTNS = { search: 1100, back: 1360 };
 var GEAR = { x: 1515, y: 92 }, SEARCH = { x: 1390, y: 92, r: 50 }, EQ_BTN = { x: 1268, y: 92, r: 44 };
@@ -281,6 +281,9 @@ mgu.run({
       else if (view === 'phone' && x >= ANY_BTN.x && x <= ANY_BTN.x + ANY_BTN.w && y >= ANY_BTN.y && y <= ANY_BTN.y + ANY_BTN.h) {
         settingsYT.anywhere = !settingsYT.anywhere; saveSettings(); remoteSwitch(true); viewAt = Date.now();
       }
+      else if (view === 'phone' && x >= NEW_BTN.x && x <= NEW_BTN.x + NEW_BTN.w && y >= NEW_BTN.y && y <= NEW_BTN.y + NEW_BTN.h) {
+        remoteSwitch(true, true); viewAt = Date.now(); audio.log('telefon: cod nou');
+      }
       else if (view === 'phone') { view = 'player'; viewAt = Date.now(); }
       else if (view === 'lib') { viewAt = Date.now(); tapLib(x, y); }
       else if (view === 'eq') { viewAt = Date.now(); tapEq(x, y); }
@@ -452,7 +455,7 @@ mgu.run({
         T('reset', 1080, 418, 300, 50, 25);
         return;
       }
-      if (view === 'phone') { if (remoteState && remoteState.on) T('any', ANY_BTN.x, ANY_BTN.y, ANY_BTN.w, ANY_BTN.h); T('back', PHONE_BACK.x, PHONE_BACK.y, PHONE_BACK.w, PHONE_BACK.h); return; }
+      if (view === 'phone') { if (remoteState && remoteState.on) { T('any', ANY_BTN.x, ANY_BTN.y, ANY_BTN.w, ANY_BTN.h); T('new', NEW_BTN.x, NEW_BTN.y, NEW_BTN.w, NEW_BTN.h); } T('back', PHONE_BACK.x, PHONE_BACK.y, PHONE_BACK.w, PHONE_BACK.h); return; }
       if (view === 'lib') {
         LIB_TABS.forEach(function (t, i) { T('tab' + i, 40 + i * TAB_STEP, 22, TAB_W, 56); });
         T('back', 1380, 22, 180, 56);
@@ -1068,8 +1071,17 @@ mgu.run({
     // a finished download starts playing, the next song follows, keys work from any screen of the car
     // ---- phone remote (ytp-player 0.17.0+): the switch, what the phone sees, what it asks ----
     var remoteState = null, remoteAct = 0;
-    function remoteSwitch(on) {
-      try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-remote-on.json'), JSON.stringify({ on: !!on, anywhere: !!settingsYT.anywhere, t: Date.now() })); } catch (e) { audio.log('telefon: ' + e.message); }
+    function remoteSwitch(on, fresh) {
+      if (on && !settingsYT.remoteAuto) { settingsYT.remoteAuto = true; saveSettings(); }
+      remoteAutoAt = Date.now();
+      try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-remote-on.json'), JSON.stringify({ on: !!on, anywhere: !!settingsYT.anywhere, fresh: !!fresh, t: Date.now() })); } catch (e) { audio.log('telefon: ' + e.message); }
+    }
+    // once the phone was used, the remote comes on by itself at every start (same codes: no new scan)
+    var remoteAutoAt = 0;
+    function remoteAuto() {
+      if (!settingsYT.remoteAuto || Date.now() - remoteAutoAt < 30000 || !playerStatus()) return;
+      if (remoteState && remoteState.on) return;
+      remoteSwitch(true);
     }
     function remoteTick() {
       try { remoteState = JSON.parse(fs.readFileSync('/run/ytp-player/remote.json', 'utf8')); } catch (e) { remoteState = null; }
@@ -1118,7 +1130,10 @@ mgu.run({
           c.text('sau pe un telefon conectat la Wi-Fi-ul masinii.', 560, 282, 24, '#aab7c4', { literal: true });
         }
         c.text(fit(c, url.split('#')[0], 900, 24), 560, 340, 24, '#ffd23f', { literal: true });
-        if (r.error && !any) c.text(fit(c, 'Eroare: ' + r.error, 960, 22), 560, 380, 22, '#f39c12', { literal: true });
+        c.text('Codul ramane acelasi: scanezi o data, apoi pui pagina pe ecranul telefonului.', 560, 376, 20, '#7ddc8a', { literal: true });
+        c.roundRect(NEW_BTN.x, NEW_BTN.y, NEW_BTN.w, NEW_BTN.h, NEW_BTN.h / 2, '#e67e22');
+        c.text('COD NOU', NEW_BTN.x + NEW_BTN.w / 2, NEW_BTN.y + 42, 28, '#ffffff', { literal: true, align: 'center' });
+        if (r.error && !any) c.text(fit(c, 'Eroare: ' + r.error, 960, 18), 560, 404, 18, '#f39c12', { literal: true });
         c.roundRect(ANY_BTN.x, ANY_BTN.y, ANY_BTN.w, ANY_BTN.h, ANY_BTN.h / 2, settingsYT.anywhere ? '#1f8b4c' : '#ffffff26');
         c.text('DE ORIUNDE: ' + (settingsYT.anywhere ? 'DA' : 'NU'), ANY_BTN.x + ANY_BTN.w / 2, ANY_BTN.y + 42, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(PHONE_BACK.x, PHONE_BACK.y, PHONE_BACK.w, PHONE_BACK.h, PHONE_BACK.h / 2, '#ffffff26');
@@ -1147,7 +1162,7 @@ mgu.run({
             id: now.id, pos: audio.position(), at: Date.now(), playing: /STATE_PLAY/.test(audio.state()) && !audio.isMuted(), show: ok && page === 0 && view === 'player'
           } : { at: Date.now() }));
         }
-        remoteTick();
+        remoteTick(); remoteAuto();
         if (playingId && now && Date.now() - stateSavedAt > 60000) saveState(/STATE_PLAY/.test(audio.state()) && !audio.isMuted() && audio.ownsAudio());
       } catch (e) { /* next second */ }
     }
@@ -1215,7 +1230,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.43.0', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.44.0', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');
