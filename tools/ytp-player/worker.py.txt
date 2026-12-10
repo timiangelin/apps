@@ -146,7 +146,12 @@ def do_search(j):
         info = ydl.extract_info(j['q'], download=False)
     out = []
     for e in (info or {}).get('entries') or []:
-        if e and e.get('id'):
+        # songs only: no live streams or ones yet to start (nothing to download), no playlists or channels
+        if not e or len(str(e.get('id') or '')) != 11 or e.get('live_status') in ('is_live', 'is_upcoming'):
+            continue
+        if e.get('ie_key') and e.get('ie_key') != 'Youtube':
+            continue
+        if e.get('id'):
             out.append({'id': e.get('id'), 'title': e.get('title'), 'channel': e.get('channel') or e.get('uploader'),
                         'duration': e.get('duration')})
     emit(ev='result', job=j['job'], results=out[:30 if rel else 20])

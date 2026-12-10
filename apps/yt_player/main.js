@@ -314,10 +314,11 @@ mgu.run({
           ytSkipped = ytReq;
           if (botRetry < 2 && now) { botRetry++; audio.log('YouTube cere verificare (bot), reincerc ' + botRetry + '/2'); var rid = now.id; setTimeout(function () { if (now && now.id === rid) request('play', rid); }, 4000); }
           else ytLine = 'YouTube cere verificare (bot): incearca din nou peste un minut';
-        } else if (!bot && f.op !== 'search' && ytSkipped !== ytReq && skipRun < 5 && queue.length > 1 && /not available|unavailable|private|sign in|confirm your age|removed|copyright/i.test(why)) {
+        } else if (!bot && f.op !== 'search' && ytSkipped !== ytReq && skipRun < 5 && /not available|unavailable|private|sign in|confirm your age|removed|copyright|niciun fisier|live event|is live|premiere|requested format/i.test(why)) {
           ytSkipped = ytReq; skipRun++;
-          audio.log('clip indisponibil, sar la urmatorul');
-          playIndex(qi + 1);
+          if (qi < queue.length - 1) { audio.log('clip care nu se poate asculta, sar la urmatorul'); playIndex(qi + 1); }
+          // the last one (a song chosen from a search, radio after it): YouTube's songs like it all the same
+          else if (now && settingsYT.radio !== false) { audio.log('clip care nu se poate asculta: radio de la el'); ytLine += '   ·   caut piese asemanatoare...'; var bid = now.id; radioThenPlay = bid; setTimeout(function () { if (now && now.id === bid && qi >= queue.length - 1) request('related', bid); }, 1500); }
         }
       }
       else if (f.state === 'gata' && f.op === 'search') { ytPlayed = ytReq; ytLine = f.results.length + ' rezultate'; if (!results.length) results = f.results.map(function (r) { return { id: r.id, title: ytUi.clean(r.title), channel: ytUi.clean(r.channel), duration: r.duration }; }); }
@@ -337,6 +338,9 @@ mgu.run({
           });
           queue = queue.concat(add);
           audio.log('radio: ' + add.length + ' piese asemanatoare adaugate');
+          // the song before could not be played: the first of these starts now
+          if (radioThenPlay && now && now.id === radioThenPlay && add.length && qi === queue.length - add.length - 1) { radioThenPlay = ''; playIndex(qi + 1); return; }
+          radioThenPlay = '';
           writePrefetch();
         }
       }
@@ -390,7 +394,7 @@ mgu.run({
       c.circle(x, y, r * 0.42, '#ffffff');
       c.circle(x, y, r * 0.17, '#f39c12');
     }
-    var radioTries = 0, lastPlayLine = '', enqAfter = 0, startAsk = 0, startHeard = 0;
+    var radioThenPlay = '', radioTries = 0, lastPlayLine = '', enqAfter = 0, startAsk = 0, startHeard = 0;
     // the song's own name, without the artist, the brackets and the noise: "Florin Salam - Esti facuta pe inima mea
     // (Bio Bio la Manele)" -> "esti facuta pe inima mea"
     function songWords(t) {
@@ -914,7 +918,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.30.1   ·   atinge ecranul: pagina urmatoare', 560, 70, 26, '#888888', { literal: true });
+        c.text('v0.31.0   ·   atinge ecranul: pagina urmatoare', 560, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');
         c.text('INAPOI', DIAG_BACK.x + DIAG_BACK.w / 2, DIAG_BACK.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         var from = (page - 1) * PER_PAGE;
