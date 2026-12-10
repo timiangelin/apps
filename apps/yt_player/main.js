@@ -259,16 +259,16 @@ mgu.run({
       else if (view === 'phone') { view = 'player'; viewAt = Date.now(); }
       else if (view === 'lib') { viewAt = Date.now(); tapLib(x, y); }
       else if (view === 'player' && !VIDEO_ON && x >= LIB_BTN.x && x <= LIB_BTN.x + LIB_BTN.w && y >= LIB_BTN.y && y <= LIB_BTN.y + LIB_BTN.h) {
-        view = 'lib'; libS.tab = 'queue'; libS.page = queuePage(); libS.del = false; viewAt = Date.now();
+        view = 'lib'; libS.tab = 'queue'; libS.sy = queueScroll(); libS.del = false; viewAt = Date.now();
       }
       else if (view === 'player' && !VIDEO_ON && Math.abs(x - SEARCH.x) <= SEARCH.r + 10 && Math.abs(y - SEARCH.y) <= SEARCH.r + 10) {
         view = 'keys'; viewAt = Date.now();
       }
       else if (view === 'player' && !VIDEO_ON && Math.abs(x - GEAR.x) <= 55 && Math.abs(y - GEAR.y) <= 55) {
-        view = 'lib'; libS.tab = 'set'; libS.page = 0; libS.del = false; viewAt = Date.now();
+        view = 'lib'; libS.tab = 'set'; libS.sy = 0; libS.del = false; viewAt = Date.now();
       }
       else if (view === 'player' && !VIDEO_ON && x >= 50 && x <= 550 && y >= 358 && y <= 418 && queue.length) {
-        view = 'lib'; libS.tab = 'queue'; libS.page = queuePage(); libS.del = false; viewAt = Date.now();
+        view = 'lib'; libS.tab = 'queue'; libS.sy = queueScroll(); libS.del = false; viewAt = Date.now();
       }
       else if (view === 'player' && !VIDEO_ON && now && Math.abs(x - HEART_X) <= 60 && Math.abs(y - CTRL.y) <= 60) { viewAt = Date.now(); toggleFav(now); }
       else if (view === 'player' && !VIDEO_ON && now && Math.abs(x - SAVE_X) <= 60 && Math.abs(y - CTRL.y) <= 60) { viewAt = Date.now(); saveSongs([now]); }
@@ -528,10 +528,10 @@ mgu.run({
     }
 
     // ---- library: FAVORITE / RECENTE / SALVATE / SETARI ----
-    var libS = { tab: 'fav', page: 0, del: false };
+    var libS = { tab: 'fav', sy: 0, max: 0, del: false };   // sy: how far the list is scrolled (px)
     var LIB_TABS = [['queue', 'URMEAZA'], ['fav', 'FAVORITE'], ['recent', 'RECENTE'], ['saved', 'SALVATE'], ['set', 'SETARI']];
     var TAB_W = 255, TAB_STEP = 265;
-    var LIB_ROWS = 5, LIB_Y0 = 90, LIB_RH = 70, SET_RH = 58, SET_STEP = 64;
+    var LIB_ROWS = 5, LIB_Y0 = 90, LIB_RH = 70, LIB_VIEW = 350, SET_RH = 58, SET_STEP = 64;
     function libList() {
       if (libS.tab === 'queue') return queue;
       if (libS.tab === 'fav') return lib.fav;
@@ -549,7 +549,15 @@ mgu.run({
     ];
     function setVal(k) { return k === 'fast' ? !!settingsYT.fast : settingsYT[k] !== false; }
     function mmss2(sec) { sec = Math.round(+sec || 0); return sec ? Math.floor(sec / 60) + ':' + ('0' + sec % 60).slice(-2) : ''; }
-    function queuePage() { return qi > 0 ? Math.floor(qi / LIB_ROWS) : 0; }
+    // the queue opens with the song playing second from the top (the one before it shows above)
+    function queueScroll() { return Math.max(0, Math.min((qi - 1) * LIB_RH, queue.length * LIB_RH - LIB_VIEW)); }
+    // a finger dragged on the list (or the controller turned on it): the list follows
+    if (typeof ctx.onScroll === 'function') ctx.onScroll(function (dy) {
+      if (view !== 'lib' || libS.tab === 'set' || page !== 0) return false;
+      var was = libS.sy;
+      libS.sy = Math.max(0, Math.min(libS.max, libS.sy + dy));
+      return libS.sy !== was;
+    });
     function removeFromQueue(i) {
       if (i === qi || !queue[i]) return;
       queue.splice(i, 1);
@@ -590,15 +598,19 @@ mgu.run({
         });
         return;
       }
-      var list = libList(), pages = Math.max(1, Math.ceil(list.length / LIB_ROWS));
-      if (libS.page >= pages) libS.page = pages - 1;
-      var from = libS.page * LIB_ROWS;
+      var list = libList();
+      libS.max = Math.max(0, list.length * LIB_RH - LIB_VIEW);
+      if (libS.sy > libS.max) libS.sy = libS.max;
+      if (libS.sy < 0) libS.sy = 0;
+      var from = Math.floor(libS.sy / LIB_RH), to = Math.min(list.length, Math.ceil((libS.sy + LIB_VIEW) / LIB_RH));
       if (!list.length) {
         c.text(libS.tab === 'queue' ? 'Lista e goala: cauta o piesa sau porneste una din Favorite.' : libS.tab === 'fav' ? 'Nicio piesa favorita: apasa inima de pe ecranul piesei.' : libS.tab === 'recent' ? 'Nicio piesa ascultata inca.' :
           'Nicio piesa salvata: apasa sageata de pe ecranul piesei sau SALVEAZA TOATE la Favorite.', 70, 200, 30, '#d5d8e0', { literal: true });
       }
-      list.slice(from, from + LIB_ROWS).forEach(function (x, k) {
-        var y = LIB_Y0 + k * LIB_RH, idx = from + k;
+      // the list scrolls under a finger: rows cut at the edges of its area
+      c.clip(0, LIB_Y0, W, LIB_VIEW);
+      list.slice(from, to).forEach(function (x, k) {
+        var idx = from + k, y = LIB_Y0 + idx * LIB_RH - libS.sy;
         var playing = libS.tab === 'queue' ? idx === qi : (now && now.id === x.id);
         var done = libS.tab === 'queue' && idx < qi;
         c.roundRect(40, y + 3, 1520, LIB_RH - 6, 12, playing ? '#e1001a40' : '#ffffff12');
@@ -609,12 +621,22 @@ mgu.run({
         else if (libS.tab === 'saved' && libS.del) { c.roundRect(1380, y + 12, 160, 46, 23, '#922b21'); c.text('STERGE', 1460, y + 46, 26, '#ffffff', { literal: true, align: 'center' }); }
         else if (savedState(x.id) === 'gata' && libS.tab !== 'saved') c.text('salvata', 1540, y + 45, 22, '#7ddc8a', { literal: true, align: 'right' });
       });
-      // bottom: pages, one action, the saving state
+      c.noclip();
+      // scroll bar, right, when the list is longer than its area
+      var sbar = null;
+      if (libS.max > 0) {
+        var bh = Math.max(40, LIB_VIEW * LIB_VIEW / (list.length * LIB_RH));
+        sbar = { x: 1568, y: LIB_Y0 + (LIB_VIEW - bh) * libS.sy / libS.max, w: 8, h: bh };
+        c.roundRect(1568, LIB_Y0, 8, LIB_VIEW, 4, '#ffffff14');
+        c.roundRect(sbar.x, sbar.y, sbar.w, sbar.h, 4, '#ffffffaa');
+      }
+      c.scroll = { y: LIB_Y0, bar: sbar || { x: 1568, y: LIB_Y0, w: 8, h: LIB_VIEW } };
+      // bottom: a screen up / down (the finger scrolls too), one action, the saving state
       var by = 452;
-      c.roundRect(40, by, 100, 58, 29, libS.page > 0 ? '#ffffff2a' : '#ffffff10');
+      c.roundRect(40, by, 100, 58, 29, libS.sy > 0 ? '#ffffff2a' : '#ffffff10');
       triangle(c, 76, by + 15, 24, 28, -1, '#ffffff');
-      c.text((libS.page + 1) + ' / ' + pages, 200, by + 40, 26, '#ffffff', { literal: true, align: 'center' });
-      c.roundRect(260, by, 100, 58, 29, libS.page < pages - 1 ? '#ffffff2a' : '#ffffff10');
+      c.text(list.length ? (from + 1) + '-' + to + ' / ' + list.length : '0', 200, by + 40, 24, '#ffffff', { literal: true, align: 'center' });
+      c.roundRect(260, by, 100, 58, 29, libS.sy < libS.max ? '#ffffff2a' : '#ffffff10');
       triangle(c, 300, by + 15, 24, 28, 1, '#ffffff');
       var act = libS.tab === 'saved' || libS.tab === 'queue' ? (libS.del ? 'GATA' : libS.tab === 'queue' ? 'SCOATE DIN LISTA' : 'STERGE PIESE') : (list.length ? 'SALVEAZA TOATE IN MASINA' : '');
       if (act && (libS.tab !== 'queue' || list.length > 1)) { c.roundRect(400, by, 460, 58, 29, libS.del ? '#922b21' : '#ffffff2a'); c.text(act, 630, by + 39, 24, '#ffffff', { literal: true, align: 'center' }); }
@@ -628,7 +650,7 @@ mgu.run({
       if (y >= 14 && y <= 82) {
         if (x >= 1380) { view = 'player'; return; }
         var i = Math.floor((x - 40) / TAB_STEP);
-        if (i >= 0 && i < LIB_TABS.length) { libS.tab = LIB_TABS[i][0]; libS.page = libS.tab === 'queue' ? queuePage() : 0; libS.del = false; }
+        if (i >= 0 && i < LIB_TABS.length) { libS.tab = LIB_TABS[i][0]; libS.sy = libS.tab === 'queue' ? queueScroll() : 0; libS.del = false; }
         return;
       }
       if (libS.tab === 'set') {
@@ -641,10 +663,10 @@ mgu.run({
         }
         return;
       }
-      var list = libList(), pages = Math.max(1, Math.ceil(list.length / LIB_ROWS));
+      var list = libList();
       if (y >= 452) {
-        if (x >= 40 && x <= 140 && libS.page > 0) libS.page--;
-        else if (x >= 260 && x <= 360 && libS.page < pages - 1) libS.page++;
+        if (x >= 40 && x <= 140) libS.sy = Math.max(0, libS.sy - (LIB_VIEW - LIB_RH));
+        else if (x >= 260 && x <= 360) libS.sy = Math.min(libS.max, libS.sy + (LIB_VIEW - LIB_RH));
         else if (x >= 400 && x <= 860) {
           if (libS.tab === 'saved' || libS.tab === 'queue') libS.del = !libS.del;
           else if (list.length) saveSongs(list);
@@ -652,8 +674,9 @@ mgu.run({
         else if (x >= 880 && x <= 1140 && libS.tab === 'queue' && !libS.del && queue.length - qi > 2) shuffleRest();
         return;
       }
-      var row = Math.floor((y - LIB_Y0) / LIB_RH), i2 = libS.page * LIB_ROWS + row;
-      if (row < 0 || row >= LIB_ROWS || !list[i2]) return;
+      if (y < LIB_Y0 || y >= LIB_Y0 + LIB_VIEW) return;
+      var i2 = Math.floor((y - LIB_Y0 + libS.sy) / LIB_RH);
+      if (!list[i2]) return;
       if (libS.tab === 'saved' && libS.del) { delSaved(list[i2].id); return; }
       if (libS.tab === 'queue') {
         if (libS.del) { removeFromQueue(i2); return; }
@@ -891,7 +914,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.29.0   ·   atinge ecranul: pagina urmatoare', 560, 70, 26, '#888888', { literal: true });
+        c.text('v0.30.0   ·   atinge ecranul: pagina urmatoare', 560, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');
         c.text('INAPOI', DIAG_BACK.x + DIAG_BACK.w / 2, DIAG_BACK.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         var from = (page - 1) * PER_PAGE;
