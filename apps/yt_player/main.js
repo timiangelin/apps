@@ -661,7 +661,7 @@ mgu.run({
     setInterval(function () {
       try {
         if (!beatActive()) return;
-        var b = beatsData.beats, pos = (audio.position() || 0) - (+settingsYT.beatOffset || 0), lead = amb.lead() * 0.65;
+        var b = beatsData.beats, pos = (audio.position() || 0) - (+settingsYT.beatOffset || 0), lead = amb.lead() * (beatKind() === 'sync' && amb.twoBuses() ? 1.15 : 0.65);
         // a jump (seek, a new song): the next beat found again
         if (beatPos < 0 || pos < beatPos - 300 || pos > beatPos + 1500) { bi = 0; while (bi < b.length && b[bi] < pos) bi++; dimAt = 0; }
         beatPos = pos;
@@ -673,7 +673,12 @@ mgu.run({
             var col = hi && coverRgb.rgb2 ? coverRgb.rgb2 : coverRgb.rgb;
             var iv = bi + 1 < b.length ? b[bi + 1] - b[bi] : 0;
             var kind = beatKind(), doors = kind === 'doors' ? doorLights() : null;
-            if (doors && doors.length) {
+            if (kind === 'sync') {
+              // the whole car together: every second beat a change (bright, then dim), bus 1 and bus 2 back to back
+              // around the beat (one write apart: the gateway takes one at a time)
+              dimAt = 0;
+              if (bi % 2 === 0) amb.beat(col, (bi / 2) % 2 === 0 ? 60 + 40 * Math.max(0, Math.min(1, st)) : 4, 'both');
+            } else if (doors && doors.length) {
               // the doors only: their front lines in turn (one frame a beat), the rest keeps the cover's colour
               dimAt = 0;
               var lv = 60 + 40 * Math.max(0, Math.min(1, st)), kk = bi % 4, A = doors[0], B = doors[1] || doors[0];
@@ -703,8 +708,8 @@ mgu.run({
       } catch (e) { /* the lights never stop the player */ }
     }, 25);
     // the beat's mode: TOATA MASINA (both buses in turn), UN GRUP (bus 1 pulses), DOAR USILE (the front door lines)
-    function beatKind() { return settingsYT.beatKind || (settingsYT.beatAll === false ? 'one' : 'all'); }
-    var BEAT_KINDS = [['all', 'TOATA MASINA'], ['one', 'UN GRUP'], ['doors', 'DOAR USILE']];
+    function beatKind() { var k = settingsYT.beatKind; return k === 'one' ? 'one' : 'sync'; }
+    var BEAT_KINDS = [['sync', 'TOATA MASINA'], ['one', 'UN GRUP']];
     try { if (Array.isArray(settingsYT.lightMap) && settingsYT.lightMap.length) amb.setMap(settingsYT.lightMap); } catch (e) { /* */ }
     // the front door lines (BDC location 0x05 driver's, 0x0C passenger's; their second strip 0x62 / 0x64 if there is no first)
     function doorLights() {
@@ -717,7 +722,7 @@ mgu.run({
       var st = audio.state(), playing = /STATE_PLAY/.test(st) && !audio.isMuted() && audio.ownsAudio();
       var rgb = coverRgb && now && coverRgb.id === now.id ? coverRgb.rgb : null;
       if (settingsYT.ambient && settingsYT.beat && now) loadBeats(now.id);
-      amb.beatMode(beatActive(), beatKind());
+      amb.beatMode(beatActive(), beatKind() === 'sync' ? 'all' : 'one');
       if (settingsYT.ambient && playing && rgb) { ambOffSince = 0; amb.show(rgb); return; }
       // a moment between two songs, a short pause: the colour stays; longer, or switched off: the car's own colour
       if (!settingsYT.ambient) { amb.release(); return; }
@@ -913,7 +918,6 @@ mgu.run({
           if (k === 'beat' && setVal('beat') && x >= 750 && x <= 990) {
             var ix = BEAT_KINDS.map(function (q) { return q[0]; }).indexOf(beatKind());
             settingsYT.beatKind = BEAT_KINDS[(ix + 1) % BEAT_KINDS.length][0]; saveSettings();
-            if (settingsYT.beatKind === 'doors') doorLights();
             return;
           }
           if (k === 'beat' && setVal('beat') && x >= 1000 && x <= 1330) {
@@ -1184,7 +1188,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.39.0', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.40.0', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');

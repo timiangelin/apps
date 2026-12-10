@@ -35,7 +35,7 @@ function create(ctx, log) {
   var diag = null, initing = null;
   var want = null, shown = null, lastWrite = 0, releasing = false, busy = false;
   var fails = 0, pauseUntil = 0, writes = 0, err = '', state = 'oprit', buses = [true, true];
-  var pulse = null, busMs = 200, beatOn = false, beatBoth = false, beatDoors = false, map = null, mapErr = '', mapping = false, shown2 = null, lastWrite2 = 0;     // the beat's next frame (the latest wins); how long one write takes, averaged
+  var pulse = null, pulseQ = [], busMs = 200, beatOn = false, beatBoth = false, beatDoors = false, map = null, mapErr = '', mapping = false, shown2 = null, lastWrite2 = 0;     // the beat's next frame (the latest wins); how long one write takes, averaged
 
   function init() {
     if (diag) return Promise.resolve(diag);
@@ -67,9 +67,12 @@ function create(ctx, log) {
     if (busy || Date.now() < pauseUntil) return;
     var job = null;
     if (releasing) job = { rgb: [0, 0, 0], on: false };
-    // beat mode: the beat's frames on LIN bus 1 alone (one write: a bright beat and a dim one fit in a beat), bus 2
-    // keeps the still colour
-    else if (pulse) { job = { rgb: pulse.rgb, on: true, bright: pulse.bright, hold: 4, pulse: true, only: pulse.nad ? pulse.only : buses[1] ? pulse.only || 0 : 0, nad: pulse.nad || 0 }; pulse = null; }
+    // beat mode: the beat's frames (one bus, one light, or the whole car: bus 1 then bus 2 from the queue)
+    else if (pulse || pulseQ.length) {
+      if (!pulse) pulse = pulseQ.shift();
+      job = { rgb: pulse.rgb, on: true, bright: pulse.bright, hold: 4, pulse: true, only: pulse.nad ? pulse.only : buses[1] ? pulse.only || 0 : 0, nad: pulse.nad || 0 };
+      pulse = null;
+    }
     else if (want && beatOn && !beatBoth && buses[1] && (!shown2 || shown2.join() !== want.join() || Date.now() - lastWrite2 > RENEW_MS)) job = { rgb: want, on: true, only: 1, still2: true };
     else if (want && (!beatOn || beatDoors)) {
       var changed = !shown || shown.join() !== want.join();
@@ -124,7 +127,14 @@ function create(ctx, log) {
       if (!beatOn && on) shown2 = null;
       beatOn = !!on; beatBoth = kind === 'all'; beatDoors = kind === 'doors';
     },
-    beat: function (rgb, bright, only, nad) { if (rgb) { pulse = { rgb: rgb.map(clampB), bright: bright, only: only, nad: nad }; releasing = false; } },
+    beat: function (rgb, bright, only, nad) {
+      if (!rgb) return;
+      var c = rgb.map(clampB);
+      releasing = false;
+      // the whole car: both buses, back to back (a frame still waiting is replaced)
+      if (only === 'both') { pulse = null; pulseQ = buses[1] ? [{ rgb: c, bright: bright, only: 0 }, { rgb: c, bright: bright, only: 1 }] : [{ rgb: c, bright: bright, only: 0 }]; return; }
+      pulseQ = []; pulse = { rgb: c, bright: bright, only: only, nad: nad };
+    },
     // which light is where: the body controller's status read of both buses (it asks its modules first: seconds)
     readMap: function (done) {
       if (mapping) return;
