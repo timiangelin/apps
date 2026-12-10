@@ -27,6 +27,9 @@ rec.setVideo(VIDEO_ID, VIDEO_PATH);
 var YT_VIDEO_ID = 2;
 // the song's picture (YouTube's thumbnail, 320x180 RGBA from ytp-player 0.14.0+)
 var THUMB_ID = 3, THUMB_W = 320, THUMB_H = 180;
+// the signature, bottom right of the now-playing screen: handwriting (Allura, SIL OFL) drawn beforehand on the screen's
+// own gradient (signature.js, opaque: the car's software path draws images opaque)
+var SIG_ID = 11, SIG = { x: 1240, y: 462, w: 350, h: 56 }, sigReady = false;
 var CTRL = { prev: 860, play: 1070, next: 1280, y: 400 };
 var PHONE_BTN = { x: 60, y: 430, w: 250, h: 62 };
 var LIB_BTN = { x: 330, y: 430, w: 230, h: 62 };
@@ -986,6 +989,8 @@ mgu.run({
     function drawNowPlaying(c, d) {
       loadThumb();
       c.gradientRect(0, 0, W, H, [[0, '#3b1d33'], [0.55, '#1e2238'], [1, '#14303a']]);
+      if (!sigReady) { sigReady = 1; try { var sb = require('./signature').rgba(); if (sb.length === SIG.w * SIG.h * 4) { rec.setImage(SIG_ID, SIG.w, SIG.h, sb); sigReady = 2; } } catch (e) { /* no signature */ } }
+      if (sigReady === 2) c.image(SIG_ID, SIG.x, SIG.y, SIG.w, SIG.h);
       // the picture, left
       var px = 60, py = 60, pw = 480, ph = 270;
       if (now && thumbFor === now.id) c.image(THUMB_ID, px, py, pw, ph);
@@ -1230,7 +1235,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.44.0', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.45.0', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');
