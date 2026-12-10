@@ -322,7 +322,7 @@ mgu.run({
           else if (now) { now.parts = 0; now.part = 0; }
           // while more parts follow, the car's player gets no next songs (it would move on to them by itself)
           meta.next = now && now.parts && now.part < now.parts ? [] : queue.slice(qi + 1, qi + 6).map(function (x) { return { id: x.id, title: x.title, artist: x.channel }; });
-          lastPlayLine = ytLine; enqAfter = 0;
+          lastPlayLine = ytLine; enqAfter = 0; startAsk = Date.now(); startHeard = 0;
           // resume after a restart of the car: to the second it was at
           var at = resume && resume.id === meta.id ? resume.pos : 0;
           resume = null;
@@ -342,7 +342,7 @@ mgu.run({
         }
       }
     }
-    var lastPlayLine = '', enqAfter = 0;
+    var lastPlayLine = '', enqAfter = 0, startAsk = 0, startHeard = 0;
     function writePrefetch() {
       var nx = queue.length > 1 ? queue[(qi + 1) % queue.length] : null;
       if (nx && now && nx.id !== now.id) {
@@ -389,6 +389,13 @@ mgu.run({
     function autoNext() {
       var st = audio.state(), t = Date.now();
       var playing = /STATE_PLAY/.test(st);
+      // how long the car's player took from the file being ready to playing it (shown under the title)
+      if (playing && startAsk && !startHeard) {
+        startHeard = t;
+        var took = ((t - startAsk) / 1000).toFixed(1);
+        audio.log('playerul a pornit piesa dupa ' + took + ' s');
+        ytLine = lastPlayLine = lastPlayLine + '   ·   canta dupa ' + took + ' s';
+      }
       if (playing && lastTick) playedMs += t - lastTick;
       lastTick = t;
       if (playing) wasPlaying = true;
@@ -801,7 +808,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.26.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.26.1', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
