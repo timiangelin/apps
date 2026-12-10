@@ -64,7 +64,7 @@ function create(ctx, log) {
   }
   var from = null, fadeK = 0;
   function step() {
-    if (busy || Date.now() < pauseUntil) return;
+    if (busy || held || Date.now() < pauseUntil) return;
     var job = null;
     if (releasing) job = { rgb: [0, 0, 0], on: false };
     // beat mode: the beat's frames (one bus, one light, or the whole car: bus 1 then bus 2 from the queue)
@@ -103,6 +103,7 @@ function create(ctx, log) {
       }
     }, function (e) { busy = false; err = String(e && e.message || e); fails++; state = 'eroare'; if (fails >= 3) { pauseUntil = Date.now() + 20000; fails = 0; } });
   }
+  var held = false;      // the exterior light show talks to the body controller meanwhile
   var timer = setInterval(step, 30);
 
   return {
@@ -161,6 +162,11 @@ function create(ctx, log) {
     lead: function () { return busMs; },
     cycle: function () { return busMs; },          // a beat's frame: one write (bus 1)
     info: function () { return { state: state, rgb: want, writes: writes, err: err, lin2: buses[1], ms: Math.round(busMs) }; },
+    // nothing written while held; the promise once the write in flight (if any) has ended
+    hold: function (on) {
+      held = !!on;
+      return new Promise(function (res) { var t0 = Date.now(); (function w() { if (!busy || Date.now() - t0 > 3000) res(); else setTimeout(w, 30); })(); });
+    },
     stop: function () { clearInterval(timer); }
   };
 }

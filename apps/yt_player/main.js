@@ -18,6 +18,7 @@ var volume = require('./volume');
 var catalog = require('./catalog');
 var ambientYt = require('./ambient_yt');
 var qr = require('./qr');
+var presets = require('./presets');
 
 // the test picture of the ytp-player tool (mgu-render draws it; the software path draws a black box)
 var VIDEO_ID = 1, VIDEO_PATH = '/dev/shm/mgu-video-ytplayer';
@@ -81,6 +82,7 @@ mgu.run({
           (mm.results || []).forEach(function (r) { live = live.concat(wrap(r.dev + ' (' + r.ch + ' canale, ' + r.rate + ' Hz): ' + (r.ok ? r.levels : 'EROARE ' + r.err), 105)); });
         }
       } catch (e) { /* */ }
+      live.push('lumini exterioare: ' + (settingsYT.exterior ? 'DA' : 'NU') + (lamps ? '   ·   ' + (lamps.kindName || 'negasite') + (lamps.running ? '   ·   ruleaza' : '') + (lamps.note ? '   ·   ' + lamps.note : '') : '') + '   ·   parcat in P: ' + (parkedOk ? 'da' : 'nu'));
       live.push('## SUNET (pentru egalizator)');
       try {
         var vi = vol && vol.info();
@@ -209,7 +211,7 @@ mgu.run({
     var stopAt = 0, lastRecover = 0;
     var results = [], queue = [], qi = -1, now = null, endedAt = 0, wasPlaying = false, playStart = 0, playedMs = 0, lastTick = 0, viewAt = 0;
     // settings kept in the app's data folder: fast = quick start (the first seconds, the rest while it plays)
-    var settingsYT = { fast: false, radio: true, drc: true, resume: true, searchRadio: true, ambient: false };
+    var settingsYT = { fast: false, radio: true, drc: true, resume: true, searchRadio: true, ambient: false, exterior: false, show: 0 };
     try { settingsYT = Object.assign(settingsYT, JSON.parse(fs.readFileSync(path.join(ctx.dataDir, 'yt-settings.json'), 'utf8'))); } catch (e) { /* defaults */ }
     function saveSettings() { try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-settings.json'), JSON.stringify(settingsYT)); } catch (e) { /* */ } }
     // favourites and the songs played lately (written only when they change: the car's flash)
@@ -457,7 +459,8 @@ mgu.run({
         if (libS.tab === 'set') {
           SETTINGS_ROWS.forEach(function (r, i) {
             var y = LIB_Y0 + i * SET_STEP;
-            T('set' + i, 40, y, 1520, SET_RH, 14);
+            if (r[0] === 'exterior' && setVal('exterior')) { T('shm', 870, y + 5, 280, 36, 18); T('shp', 1170, y + 5, 200, 36, 18); T('set' + i, 1390, y + 5, 150, 36, 18); }
+            else T('set' + i, 40, y, 1520, SET_RH, 14);
           });
           return;
         }
@@ -683,6 +686,59 @@ mgu.run({
       micMsg = 'ascult inregistrarea  ·  ' + m.best + (/liniste/.test(m.state) ? '  ·  E LINISTE' : '');
       audio.playPath(m.file, { id: 'mictest', title: 'Test microfon', artist: 'MEDIA YOUTUBE', next: [] });
     }
+    // ---- exterior light show (an option, off by default): the body controller's light functions (BDC 2E D542, each
+    // flash timed and switched off by the car itself) in a sequence, only while parked in P; stops at once otherwise
+    var parkedOk = false, lamps = null, lampsFind = null, showMsg = '', showAt = 0;
+    var RO = { 'Welcome': 'Bun venit', 'Left right': 'Stanga-dreapta', 'Pulse': 'Puls', 'Rear only': 'Doar spate', 'Wave': 'Val',
+      'Hazard style': 'Avarii', 'Wig-Wag': 'Wig-wag', 'Dual Flash': 'Dublu', 'Chase': 'Urmarire', 'Knight Rider': 'Knight Rider',
+      'Front-Rear Wave': 'Fata-spate', 'All Flash': 'Toate odata', 'Alternating': 'Alternativ', 'Heartbeat': 'Bataie de inima', 'Sparkle': 'Sclipiri' };
+    var SHOWS = presets.DEFAULTS.map(function (p) { return { ro: RO[p.name] || p.name, beatMs: p.beatMs, beats: p.beats }; })
+      .concat(presets.EFFECTS.map(function (e) { var p = { name: '', beats: [] }; presets.fill(p, e[0]); return { ro: RO[p.name] || p.name, beatMs: 300, beats: p.beats }; }));
+    function showIdx() { var i = +settingsYT.show || 0; return i >= 0 && i < SHOWS.length ? i : 0; }
+    function roNote(n) {
+      return String(n || '').replace(/^Sequence not started: /, 'nu a pornit: ').replace(/^Sequence stopped: refused/, 'oprit: masina a refuzat')
+        .replace(/^Sequence stopped: /, 'oprit: ').replace(/^Sequence: the body controller refused the diagnostic session/, 'calculatorul de bord a refuzat')
+        .replace(/^Sequence done.*/, 'gata').replace(/^Sequence stopped$/, 'oprit').replace(/^Sequence (starting\.\.\.|on)$/, 'porneste...')
+        .replace(/the lights rest (\d+) s more/, 'luminile se odihnesc inca $1 s').replace(/no lamp control found yet/, 'nu am gasit comanda luminilor');
+    }
+    function showText() {
+      if (lamps && lamps.running) return 'Spectacol: ' + SHOWS[showIdx()].ro + ' ruleaza';
+      if (showMsg && Date.now() - showAt < 60000) return 'Spectacol: ' + showMsg;
+      if (lamps && lamps.note && Date.now() - showAt < 60000) return 'Spectacol: ' + roNote(lamps.note);
+      return '';
+    }
+    function say(m) { showMsg = m; showAt = Date.now(); }
+    function ensureLamps() {
+      if (lamps && lamps.kind) return Promise.resolve(lamps);
+      if (lampsFind) return lampsFind;
+      say('caut luminile masinii (pana la 30 s)...');
+      var L = require('./lamps');
+      lampsFind = new (require('./kit/diag').Diag)(ctx.signals, ctx.log).init().then(function (d) {
+        d.quiet = true; d.busyLog = false;
+        lamps = new L.Lamps({ diag: d, log: ctx.log, allowed: function () { return parkedOk ? null : 'masina nu e parcata in P'; }, hold: function (on) { return amb.hold(on); } });
+        lamps.on('change', function () { if (lamps.note) { showMsg = ''; showAt = Date.now(); } });
+        return lamps.find();
+      }).then(function () {
+        lampsFind = null;
+        var why = L.playWhy(lamps);
+        audio.log('lumini exterioare: ' + (lamps.kindName || 'negasite') + (why ? ' (' + why + ')' : ''));
+        if (why) { say(lamps.kind ? 'masina are alt fel de comanda a luminilor (' + lamps.kindName + ')' : 'nu am gasit comanda luminilor'); lamps.kind = lamps.kind || null; return null; }
+        showMsg = ''; return lamps;
+      }, function (e) { lampsFind = null; say('eroare: ' + (e && e.message || e)); return null; });
+      return lampsFind;
+    }
+    function showToggle() {
+      if (lamps && lamps.running) { lamps.stop(); say('opresc...'); return; }
+      if (!parkedOk) { say('doar cu masina parcata, in P'); return; }
+      var sh = SHOWS[showIdx()];
+      ensureLamps().then(function (l) {
+        if (!l || !settingsYT.exterior) return;
+        if (!parkedOk) { say('doar cu masina parcata, in P'); return; }
+        showMsg = ''; showAt = Date.now();
+        audio.log('spectacol lumini: ' + sh.ro);
+        l.play(sh.beats, { beatMs: sh.beatMs, loops: 10 }).catch(function (e) { say('eroare: ' + (e && e.message || e)); });
+      });
+    }
     function ambientTick() {
       var st = audio.state(), playing = /STATE_PLAY/.test(st) && !audio.isMuted() && audio.ownsAudio();
       var rgb = coverRgb && now && coverRgb.id === now.id ? coverRgb.rgb : null;
@@ -738,7 +794,7 @@ mgu.run({
     var libS = { tab: 'fav', sy: 0, max: 0, del: false };   // sy: how far the list is scrolled (px)
     var LIB_TABS = [['queue', 'URMEAZA'], ['fav', 'FAVORITE'], ['recent', 'RECENTE'], ['saved', 'SALVATE'], ['set', 'SETARI']];
     var TAB_W = 255, TAB_STEP = 265;
-    var LIB_ROWS = 5, LIB_Y0 = 90, LIB_RH = 70, LIB_VIEW = 350, SET_RH = 46, SET_STEP = 51;
+    var LIB_ROWS = 5, LIB_Y0 = 90, LIB_RH = 70, LIB_VIEW = 350, SET_RH = 42, SET_STEP = 47;
     function libList() {
       if (libS.tab === 'queue') return queue;
       if (libS.tab === 'fav') return lib.fav;
@@ -752,11 +808,12 @@ mgu.run({
       ['resume', 'Reluare automata a ultimei piese la pornirea masinii'],
       ['searchRadio', 'Din cautare: dupa piesa aleasa, radio (nu alte versiuni ale ei)'],
       ['ambient', 'Luminile ambientale in culoarea copertei piesei'],
+      ['exterior', 'Spectacol lumini exterioare (doar parcat, in P)'],
       ['eq', 'Egalizator: joase, inalte, balans, fader'],
       ['mic', 'Test microfon: inregistreaza 4 s si ti le reda (pentru mesaje vocale)'],
       ['diag', 'Diagnostic (pentru depanare: ce face playerul, descarcarea, sunetul)']
     ];
-    function setVal(k) { return k === 'fast' || k === 'ambient' ? !!settingsYT[k] : settingsYT[k] !== false; }
+    function setVal(k) { return k === 'fast' || k === 'ambient' || k === 'exterior' ? !!settingsYT[k] : settingsYT[k] !== false; }
     function mmss2(sec) { sec = Math.round(+sec || 0); return sec ? Math.floor(sec / 60) + ':' + ('0' + sec % 60).slice(-2) : ''; }
     // the queue opens with the song playing second from the top (the one before it shows above)
     function queueScroll() { return Math.max(0, Math.min((qi - 1) * LIB_RH, queue.length * LIB_RH - LIB_VIEW)); }
@@ -800,6 +857,17 @@ mgu.run({
             c.text(ms ? fit(c, 'Microfon: ' + ms, 1250, 24) : r[1], 70, y + 32, 24, talk ? '#ffd23f' : '#ffffff', { literal: true });
             c.roundRect(1350, y + 5, 190, 36, 18, talk ? '#e1001a' : '#e67e22');
             c.text(talk ? 'VORBESTE!' : 'PORNESTE', 1445, y + 32, 23, '#ffffff', { literal: true, align: 'center' });
+            return;
+          }
+          if (r[0] === 'exterior' && setVal('exterior')) {
+            var run = !!(lamps && lamps.running);
+            c.text(fit(c, showText() || r[1], 780, 24), 70, y + 32, 24, run ? '#ffd23f' : '#ffffff', { literal: true });
+            c.roundRect(870, y + 5, 280, 36, 18, '#2e86de');
+            c.text(fit(c, '< ' + SHOWS[showIdx()].ro + ' >', 260, 22), 1010, y + 32, 22, '#ffffff', { literal: true, align: 'center' });
+            c.roundRect(1170, y + 5, 200, 36, 18, run ? '#e1001a' : '#e67e22');
+            c.text(run ? 'OPRESTE' : 'PORNESTE', 1270, y + 32, 23, '#ffffff', { literal: true, align: 'center' });
+            c.roundRect(1390, y + 5, 150, 36, 18, '#1f8b4c');
+            c.text('DA', 1465, y + 32, 24, '#ffffff', { literal: true, align: 'center' });
             return;
           }
           c.text(r[1], 70, y + 32, 24, '#ffffff', { literal: true });
@@ -876,6 +944,12 @@ mgu.run({
           if (k === 'diag') { view = 'player'; page = 1; return; }
           if (k === 'eq') { view = 'eq'; eqFrom = 'lib'; eqBase(); return; }
           if (k === 'mic') { micStart(); return; }
+          if (k === 'exterior' && setVal('exterior') && x < 1380) {
+            if (x >= 870 && x <= 1150) { settingsYT.show = (showIdx() + 1) % SHOWS.length; saveSettings(); }
+            else if (x >= 1170) showToggle();
+            return;
+          }
+          if (k === 'exterior' && setVal('exterior')) { if (lamps) lamps.stop(); }
           settingsYT[k] = !setVal(k); saveSettings();
           audio.log('setare ' + k + ': ' + (settingsYT[k] ? 'DA' : 'NU'));
         }
@@ -1061,6 +1135,7 @@ mgu.run({
       try {
         var d = car ? car.data() : {};
         var ok = !(parked ? parked.moving() : true) && d.stage === 'P';
+        parkedOk = ok;
         var pst = playerStatus();
         if (now && now.growing && pst && pst.fetch && pst.fetch.id === now.id && pst.fetch.grown) { now.growing = false; audio.log('rapid: piesa descarcata toata'); }
         ytLast = Date.now(); if (ytReq) ytWatch(pst); autoNext();
@@ -1140,7 +1215,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.42.2', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.43.0', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');
