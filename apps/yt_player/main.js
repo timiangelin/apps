@@ -29,6 +29,7 @@ var PHONE_BTN = { x: 60, y: 430, w: 250, h: 62 };
 var LIB_BTN = { x: 330, y: 430, w: 230, h: 62 };
 var SAVE_X = 670, HEART_X = 1470;
 var ANY_BTN = { x: 560, y: 420, w: 420, h: 62 };
+var GEAR = { x: 1515, y: 92 };
 // media player only: no video download, no picture (set true to bring the video back)
 var VIDEO_ON = false;
 rec.setVideo(YT_VIDEO_ID, '/dev/shm/mgu-video-ridetube');
@@ -246,7 +247,10 @@ mgu.run({
       else if (view === 'player' && !VIDEO_ON && x >= LIB_BTN.x && x <= LIB_BTN.x + LIB_BTN.w && y >= LIB_BTN.y && y <= LIB_BTN.y + LIB_BTN.h) {
         view = 'lib'; libS.tab = 'queue'; libS.page = queuePage(); libS.del = false; viewAt = Date.now();
       }
-      else if (view === 'player' && !VIDEO_ON && x >= 50 && x <= 540 && y >= 365 && y <= 415 && queue.length) {
+      else if (view === 'player' && !VIDEO_ON && Math.abs(x - GEAR.x) <= 50 && Math.abs(y - GEAR.y) <= 50) {
+        view = 'lib'; libS.tab = 'set'; libS.page = 0; libS.del = false; viewAt = Date.now();
+      }
+      else if (view === 'player' && !VIDEO_ON && x >= 50 && x <= 550 && y >= 358 && y <= 418 && queue.length) {
         view = 'lib'; libS.tab = 'queue'; libS.page = queuePage(); libS.del = false; viewAt = Date.now();
       }
       else if (view === 'player' && !VIDEO_ON && now && Math.abs(x - HEART_X) <= 60 && Math.abs(y - CTRL.y) <= 60) { viewAt = Date.now(); toggleFav(now); }
@@ -466,7 +470,7 @@ mgu.run({
 
     // ---- library: FAVORITE / RECENTE / SALVATE / SETARI ----
     var libS = { tab: 'fav', page: 0, del: false };
-    var LIB_TABS = [['queue', 'LA RAND'], ['fav', 'FAVORITE'], ['recent', 'RECENTE'], ['saved', 'SALVATE'], ['set', 'SETARI']];
+    var LIB_TABS = [['queue', 'URMEAZA'], ['fav', 'FAVORITE'], ['recent', 'RECENTE'], ['saved', 'SALVATE'], ['set', 'SETARI']];
     var TAB_W = 255, TAB_STEP = 265;
     var LIB_ROWS = 5, LIB_Y0 = 90, LIB_RH = 70;
     function libList() {
@@ -606,12 +610,17 @@ mgu.run({
       // title and channel
       var tx = 600, tw = 940;
       if (now) {
-        c.text(fit(c, now.title, tw, 46), tx, 112, 46, '#ffffff', { literal: true });
-        c.text(fit(c, (now.channel || now.artist || ''), tw, 32), tx, 162, 32, '#d5d8e0', { literal: true });
+        c.text(fit(c, now.title, tw - 90, 46), tx, 112, 46, '#ffffff', { literal: true });
+        c.text(fit(c, (now.channel || now.artist || ''), tw - 90, 32), tx, 162, 32, '#d5d8e0', { literal: true });
       } else {
         c.text('Apasa "Cauta" si alege o melodie', tx, 125, 40, '#ffffff', { literal: true });
       }
       if (ytLine) c.text(fit(c, ytLine, tw, 22), tx, 205, 22, '#f5b041', { literal: true });
+      // settings: the gear, top right
+      c.circle(GEAR.x, GEAR.y, 38, '#ffffff1f');
+      for (var gk = 0; gk < 8; gk++) { var ga = gk * Math.PI / 4; c.circle(GEAR.x + Math.cos(ga) * 18, GEAR.y + Math.sin(ga) * 18, 5, '#ffffff'); }
+      c.circle(GEAR.x, GEAR.y, 17, '#ffffff');
+      c.circle(GEAR.x, GEAR.y, 7, '#2b2a45');
       // time bar
       var partOff = 0;
       if (now && now.parts && now.part > 1) for (var pk = 0; pk < now.part - 1; pk++) partOff += (+now.partSecs[pk] || 0) * 1000;
@@ -638,11 +647,13 @@ mgu.run({
       // small line: place in the list, gear
       var spd = (typeof d.speed === 'number') ? Math.round(d.speed) + ' km/h' : '-- km/h';
       if (qi >= 0 && queue.length) {
-        // the place in the list: a tap opens LA RAND (the songs waiting)
-        c.roundRect(px - 10, 368, 250, 44, 22, '#ffffff14');
-        c.text('LA RAND ' + (qi + 1) + ' / ' + queue.length + '  >', px + 8, 400, 24, '#ffffff', { literal: true });
+        // what comes next: a tap opens URMEAZA (the songs waiting)
+        var nxt = queue[qi + 1];
+        c.roundRect(px - 10, 362, 500, 52, 26, '#ffffff22');
+        c.text(fit(c, 'URMEAZA: ' + (nxt ? nxt.title : (settingsYT.radio !== false ? 'radio (piese asemanatoare)' : 'lista se reia')), 380, 24), px + 10, 396, 24, '#ffffff', { literal: true });
+        c.text((qi + 1) + '/' + queue.length + ' >', px + 478, 396, 22, '#ffd23f', { literal: true, align: 'right' });
       }
-      c.text(spd + '    ' + (d.stage || ''), px + 270, 400, 24, '#aab7c4', { literal: true });
+      void spd;
       // the phone remote's button (green while it is on)
       var ron = remoteState && remoteState.on;
       c.roundRect(PHONE_BTN.x, PHONE_BTN.y, PHONE_BTN.w, PHONE_BTN.h, PHONE_BTN.h / 2, ron ? '#1f8b4c' : '#ffffff1f');
@@ -808,7 +819,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.26.1', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.27.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
