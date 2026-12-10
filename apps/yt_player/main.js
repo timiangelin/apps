@@ -447,7 +447,14 @@ mgu.run({
       if (view === 'lib') {
         LIB_TABS.forEach(function (t, i) { T('tab' + i, 40 + i * TAB_STEP, 22, TAB_W, 56); });
         T('back', 1380, 22, 180, 56);
-        if (libS.tab === 'set') { SETTINGS_ROWS.forEach(function (r, i) { var y = LIB_Y0 + i * SET_STEP; T('set' + i, 40, y, 1520, SET_RH, 14); }); return; }
+        if (libS.tab === 'set') {
+          SETTINGS_ROWS.forEach(function (r, i) {
+            var y = LIB_Y0 + i * SET_STEP;
+            if (r[0] === 'beat' && setVal('beat')) { T('bm', 1010, y + 5, 70, 36, 18); T('bp', 1250, y + 5, 70, 36, 18); T('set' + i, 1390, y + 5, 150, 36, 18); }
+            else T('set' + i, 40, y, 1520, SET_RH, 14);
+          });
+          return;
+        }
         var list = libList();
         // the rows wholly on screen (the knob on the list itself scrolls it)
         for (var i = Math.floor(libS.sy / LIB_RH); i < list.length; i++) {
@@ -653,11 +660,11 @@ mgu.run({
     setInterval(function () {
       try {
         if (!beatActive()) return;
-        var b = beatsData.beats, pos = audio.position() || 0, lead = amb.lead() + 20;
+        var b = beatsData.beats, pos = (audio.position() || 0) - (+settingsYT.beatOffset || 0), lead = amb.lead() * 0.65;
         // a jump (seek, a new song): the next beat found again
         if (beatPos < 0 || pos < beatPos - 300 || pos > beatPos + 1500) { bi = 0; while (bi < b.length && b[bi] < pos) bi++; dimAt = 0; }
         beatPos = pos;
-        if (dimAt && pos + lead >= dimAt) { amb.beat(dimCol, 18); dimAt = 0; }
+        if (dimAt && pos + lead >= dimAt) { amb.beat(dimCol, 4); dimAt = 0; }
         if (bi < b.length && pos + lead >= b[bi]) {
           // a beat already well past is skipped (no stale flashes)
           if (pos - b[bi] < 150) {
@@ -673,7 +680,7 @@ mgu.run({
               // at half the tempo, every frame still landing on a beat
               dimAt = 0;
               if (bi % 2 === 0) amb.beat(col, 60 + 40 * Math.max(0, Math.min(1, st)));
-              else amb.beat(col, 15);
+              else amb.beat(col, 4);
             }
           }
           bi++;
@@ -751,7 +758,7 @@ mgu.run({
       ['resume', 'Reluare automata a ultimei piese la pornirea masinii'],
       ['searchRadio', 'Din cautare: dupa piesa aleasa, radio (nu alte versiuni ale ei)'],
       ['ambient', 'Luminile ambientale in culoarea copertei piesei'],
-      ['beat', 'Luminile pulseaza pe ritmul muzicii (cu luminile ambientale pornite)'],
+      ['beat', 'Luminile pulseaza pe ritm (- / + : mai devreme / mai tarziu)'],
       ['eq', 'Egalizator: joase, inalte, balans, fader'],
       ['diag', 'Diagnostic (pentru depanare: ce face playerul, descarcarea, sunetul)']
     ];
@@ -799,6 +806,12 @@ mgu.run({
             c.roundRect(1350, y + 5, 190, 36, 18, r[0] === 'eq' ? '#8e44ad' : '#2e86de');
             c.text('DESCHIDE', 1445, y + 32, 23, '#ffffff', { literal: true, align: 'center' });
             return;
+          }
+          if (r[0] === 'beat' && setVal('beat')) {
+            var off = +settingsYT.beatOffset || 0;
+            c.roundRect(1010, y + 5, 70, 36, 18, '#ffffff2a'); c.text('-', 1045, y + 33, 30, '#ffffff', { literal: true, align: 'center' });
+            c.text((off > 0 ? '+' : '') + off + ' ms', 1165, y + 32, 22, '#ffd23f', { literal: true, align: 'center' });
+            c.roundRect(1250, y + 5, 70, 36, 18, '#ffffff2a'); c.text('+', 1285, y + 33, 30, '#ffffff', { literal: true, align: 'center' });
           }
           var v = setVal(r[0]);
           c.roundRect(1390, y + 5, 150, 36, 18, v ? '#1f8b4c' : '#5a5f75');
@@ -867,6 +880,12 @@ mgu.run({
           var k = SETTINGS_ROWS[r][0];
           if (k === 'diag') { view = 'player'; page = 1; return; }
           if (k === 'eq') { view = 'eq'; eqFrom = 'lib'; eqBase(); return; }
+          // the beat's offset: - the lights earlier, + later (50 ms a press)
+          if (k === 'beat' && setVal('beat') && x >= 1000 && x <= 1330) {
+            var o = +settingsYT.beatOffset || 0;
+            if (x <= 1090) o -= 50; else if (x >= 1240) o += 50; else return;
+            settingsYT.beatOffset = Math.max(-500, Math.min(500, o)); saveSettings(); return;
+          }
           settingsYT[k] = !setVal(k); saveSettings();
           audio.log('setare ' + k + ': ' + (settingsYT[k] ? 'DA' : 'NU'));
         }
@@ -1130,7 +1149,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.37.1', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.37.2', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');
