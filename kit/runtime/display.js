@@ -426,6 +426,8 @@ class Display {
                 this.ownDown = null;
                 if (tab) this._openTab(tab.i);
                 else {
+                    // the controller's selection follows the finger: the knob goes on from what was touched
+                    this._focus({ k: key, tgt });
                     this.pressed = key; this.pressedT = Date.now(); this._repaint();
                     setTimeout(() => this._repaint(), 320);
                     try { Promise.resolve(tgt.run()).catch((e) => this.log.error('target', e)); } catch (e) { this.log.error('target', e); }

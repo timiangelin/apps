@@ -32,7 +32,7 @@ var SAVE_X = 670, HEART_X = 1470;
 var ANY_BTN = { x: 560, y: 420, w: 420, h: 62 };
 var DIAG_NEXT = { x: 1160, y: 22, w: 200, h: 58 }, PHONE_BACK = { x: 1010, y: 420, w: 220, h: 62 };
 var DIAG_BACK = { x: 1380, y: 22, w: 180, h: 58 }, RES_BTNS = { search: 1100, back: 1360 };
-var GEAR = { x: 1515, y: 92 }, SEARCH = { x: 1390, y: 92, r: 50 };
+var GEAR = { x: 1515, y: 92 }, SEARCH = { x: 1390, y: 92, r: 50 }, EQ_BTN = { x: 1268, y: 92, r: 44 };
 // media player only: no video download, no picture (set true to bring the video back)
 var VIDEO_ON = false;
 rec.setVideo(YT_VIDEO_ID, '/dev/shm/mgu-video-ridetube');
@@ -278,6 +278,9 @@ mgu.run({
       else if (view === 'player' && !VIDEO_ON && Math.abs(x - SEARCH.x) <= SEARCH.r + 10 && Math.abs(y - SEARCH.y) <= SEARCH.r + 10) {
         view = 'keys'; viewAt = Date.now();
       }
+      else if (view === 'player' && !VIDEO_ON && Math.abs(x - EQ_BTN.x) <= EQ_BTN.r + 8 && Math.abs(y - EQ_BTN.y) <= EQ_BTN.r + 8) {
+        view = 'eq'; eqFrom = 'player'; eqBase(); viewAt = Date.now();
+      }
       else if (view === 'player' && !VIDEO_ON && Math.abs(x - GEAR.x) <= 55 && Math.abs(y - GEAR.y) <= 55) {
         view = 'lib'; libS.tab = 'set'; libS.sy = 0; libS.del = false; viewAt = Date.now();
       }
@@ -402,6 +405,15 @@ mgu.run({
       c.line(x + r * 0.16, y + r * 0.16, x + r * 0.5, y + r * 0.5, 11, '#ffffff');
       c.circle(x + r * 0.5, y + r * 0.5, 5.5, '#ffffff');
     }
+    function drawEqBtn(c, x, y, r) {
+      c.circle(x, y + 3, r, '#00000040');
+      c.circle(x, y, r, '#1abc9c');
+      [[-0.42, 0.25], [0, -0.3], [0.42, 0.1]].forEach(function (b) {
+        var bx = x + b[0] * r;
+        c.roundRect(bx - 2.5, y - r * 0.5, 5, r, 2.5, '#ffffffcc');
+        c.circle(bx, y + b[1] * r, r * 0.16, '#ffffff');
+      });
+    }
     function drawGear(c, x, y, r) {
       c.circle(x, y + 3, r, '#00000040');
       c.circle(x, y, r, '#f39c12');
@@ -447,7 +459,7 @@ mgu.run({
         return;
       }
       if (view === 'player' && !VIDEO_ON) {
-        C('search', SEARCH.x, SEARCH.y, SEARCH.r); C('gear', GEAR.x, GEAR.y, 44);
+        C('eq', EQ_BTN.x, EQ_BTN.y, EQ_BTN.r); C('search', SEARCH.x, SEARCH.y, SEARCH.r); C('gear', GEAR.x, GEAR.y, 44);
         if (now) C('save', SAVE_X, CTRL.y, 46);
         C('prev', CTRL.prev, CTRL.y, 52); C('play', CTRL.play, CTRL.y, 66); C('next', CTRL.next, CTRL.y, 52);
         if (now) C('fav', HEART_X, CTRL.y, 46);
@@ -461,7 +473,7 @@ mgu.run({
     // the car's Sound > Tone page follows them. Rows the car does not report stay greyed out.
     var EQ_ROWS = [[2, 'JOASE (bas)', -10, 10], [3, 'INALTE', -10, 10], [4, 'BALANS  stanga / dreapta', -10, 10], [5, 'FADER  fata / spate', -10, 10]];
     var EQ_PRESETS = [['NORMAL', 0, 0], ['BASS', 6, 1], ['VOCE', -2, 4], ['CLAR', 1, 6], ['BASS+', 10, 3]];
-    var EQ_Y0 = 96, EQ_STEP = 78, EQ_BAR = { x: 560, w: 640 }, eqStart = null, eqMsg = '';
+    var EQ_Y0 = 96, EQ_STEP = 78, EQ_BAR = { x: 560, w: 640 }, eqStart = null, eqMsg = '', eqFrom = 'lib';
     function eqBase() { if (!eqStart) { eqStart = {}; EQ_ROWS.forEach(function (r) { var v = vol.prop(r[0]); if (typeof v === 'number') eqStart[r[0]] = v; }); } }
     function eqSet(t, v) {
       eqMsg = 'trimit...';
@@ -502,7 +514,7 @@ mgu.run({
       c.text(fit(c, eqMsg, 520, 22), 1080, 500, 22, '#f5b041', { literal: true });
     }
     function tapEq(x, y) {
-      if (y <= 85 && x >= 1380) { view = 'lib'; return; }
+      if (y <= 85 && x >= 1380) { view = eqFrom; return; }
       if (y >= 412 && y <= 474) {
         if (x >= 1080 && x <= 1380) { if (eqStart) Object.keys(eqStart).forEach(function (t) { if (vol.prop(+t) !== eqStart[t]) eqSet(+t, eqStart[t]); }); return; }
         var pi = Math.floor((x - 40) / 205), pr = EQ_PRESETS[pi];
@@ -788,7 +800,7 @@ mgu.run({
         if (r >= 0 && r < SETTINGS_ROWS.length) {
           var k = SETTINGS_ROWS[r][0];
           if (k === 'diag') { view = 'player'; page = 1; return; }
-          if (k === 'eq') { view = 'eq'; eqBase(); return; }
+          if (k === 'eq') { view = 'eq'; eqFrom = 'lib'; eqBase(); return; }
           settingsYT[k] = !setVal(k); saveSettings();
           audio.log('setare ' + k + ': ' + (settingsYT[k] ? 'DA' : 'NU'));
         }
@@ -832,8 +844,8 @@ mgu.run({
       // title and channel
       var tx = 600, tw = 940;
       if (now) {
-        c.text(fit(c, now.title, tw - 230, 46), tx, 112, 46, '#ffffff', { literal: true });
-        c.text(fit(c, (now.channel || now.artist || ''), tw - 230, 32), tx, 162, 32, '#d5d8e0', { literal: true });
+        c.text(fit(c, now.title, tw - 350, 46), tx, 112, 46, '#ffffff', { literal: true });
+        c.text(fit(c, (now.channel || now.artist || ''), tw - 350, 32), tx, 162, 32, '#d5d8e0', { literal: true });
       } else {
         c.text('Apasa lupa rosie si cauta o melodie', tx, 125, 40, '#ffffff', { literal: true });
       }
@@ -842,6 +854,8 @@ mgu.run({
       drawSearchBtn(c, SEARCH.x, SEARCH.y, SEARCH.r);
       // settings: the gear, top right, in orange
       drawGear(c, GEAR.x, GEAR.y, 44);
+      // the equalizer, beside them (so everyone finds it)
+      drawEqBtn(c, EQ_BTN.x, EQ_BTN.y, EQ_BTN.r);
       // time bar
       var partOff = 0;
       if (now && now.parts && now.part > 1) for (var pk = 0; pk < now.part - 1; pk++) partOff += (+now.partSecs[pk] || 0) * 1000;
@@ -1049,7 +1063,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.34.0', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.35.0', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');
