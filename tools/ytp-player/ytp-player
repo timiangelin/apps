@@ -171,11 +171,13 @@ function findTools() {
   });
   // yt-dlp: ours (kept up to date by ytpUpdate) or RideTube's, whichever is newer
   var best = null;
-  [UPD_FILE, '/var/opt/jap-ridetube-d/current/ytdlp.pyz'].forEach(function (p) {
+  ['/var/opt/ytp-player/yt-dlp', '/var/opt/jap-ridetube-d/current/ytdlp.pyz'].forEach(function (p) {
+   try {
     if (!fs.existsSync(p)) return;
+    // a version that cannot be read does not leave it out: it is still used when it is the only one
     var v = t.python ? ytdlpVersion(t.python, p) : '';
-    if (t.python && !v) { t.notes.push('yt-dlp nu porneste: ' + p); return; }
     if (!best || verCmp(v, best.v) > 0) best = { p: p, v: v };
+   } catch (e) { if (!best && fs.existsSync(p)) best = { p: p, v: '' }; t.notes.push('yt-dlp ' + p + ': ' + e.message); }
   });
   if (best) { t.ytdlp = best.p; t.ytdlpVer = best.v; t.notes.push('yt-dlp ' + (best.v || '?') + ' ' + best.p); }
   return t;
@@ -192,10 +194,12 @@ var upd = { state: 'astept', checked: 0, latest: '', note: '' }, updChild = null
 var verCache = {};
 function ytdlpVersion(py, file) {
   var st; try { st = fs.statSync(file); } catch (e) { return ''; }
+  if (st.isDirectory()) { try { st = fs.statSync(file + '/yt_dlp/version.py'); } catch (e) { return ''; } }
   var key = file + ':' + st.size + ':' + st.mtimeMs;
   if (verCache[key] != null) return verCache[key];
   // read from the zipapp's yt_dlp/version.py (quick: yt-dlp itself is not loaded)
-  var v = sh(py + ' -I -c "import zipfile,re,sys;z=zipfile.ZipFile(sys.argv[1]);print(re.search(r\'__version__ = .([0-9.]+).\', z.read(\'yt_dlp/version.py\').decode()).group(1))" ' + file);
+  // RideTube's ytdlp.pyz may be a zipapp or a folder (both import the same way)
+  var v = sh(py + ' -I -c "import zipfile,re,sys,os;p=sys.argv[1];s=open(os.path.join(p,\'yt_dlp\',\'version.py\')).read() if os.path.isdir(p) else zipfile.ZipFile(p).read(\'yt_dlp/version.py\').decode();print(re.search(r\'__version__\\s*=\\s*.([0-9.]+).\', s).group(1))" ' + file);
   verCache[key] = /^\d{4}\.\d{2}\.\d{2}(\.\d+)?$/.test(v) ? v : '';
   return verCache[key];
 }
@@ -374,9 +378,19 @@ function trimCache() {
   var total = 0;
   function walk(d) { try { fs.readdirSync(d).forEach(function (x) { var p = d + '/' + x, st = fs.lstatSync(p); if (st.isDirectory()) walk(p); else total += st.size; }); } catch (e) { /* */ } }
   walk(YTCACHE);
-  if (total > 20 * 1024 * 1024) { try { cp.execFileSync('rm', ['-rf', '--', YTCACHE]); } catch (e) { /* */ } }
+  // it counts against the app's small disk quota: 6 MB at most
+  if (total > 6 * 1024 * 1024) { try { cp.execFileSync('rm', ['-rf', '--', YTCACHE]); } catch (e) { /* */ } }
 }
 try { trimCache(); } catch (e) { /* */ }
+// songs saved by earlier versions were the app's files and filled its disk quota (writes then failed with
+// EDQUOT, "Unknown system error -122"): they become root's
+function ownSaved() {
+  try {
+    fs.chownSync(SAVED, 0, 0);
+    fs.readdirSync(SAVED).forEach(function (x) { try { var f = SAVED + '/' + x, st = fs.statSync(f); if (st.uid !== 0) fs.chownSync(f, 0, 0); } catch (e) { /* */ } });
+  } catch (e) { /* none yet */ }
+}
+setTimeout(ownSaved, 1000);
 function ensureCache(uid, gid) {
   try { fs.mkdirSync(YTCACHE, 448); } catch (e) { /* exists */ }
   try { fs.chownSync(YTCACHE, uid, gid); fs.chmodSync(YTCACHE, 448); return true; } catch (e) { return false; }
@@ -734,8 +748,13 @@ function saveNext() {
   var need = Math.ceil((+it.duration || 300) * 17);   // ~130 kbps AAC, in KB
   if (freeKb() - need < SAVE_KEEP_FREE_KB) { saveErr = 'memorie insuficienta in masina (liber ' + Math.round(freeKb() / 1024) + ' MB)'; saveQ = []; return; }
   if (savedKb() + need > SAVE_MAX_KB) { saveErr = 'limita de ' + Math.round(SAVE_MAX_KB / 1024) + ' MB pentru piese salvate'; saveQ = []; return; }
+  // the app's uid has a small disk quota on the flash (its own files count): the song is downloaded on the media
+  // tmpfs and then kept on the flash as root's file, so saved songs never fill the app's quota
   try { fs.mkdirSync(SAVED, 493); } catch (e) { /* exists */ }
-  try { fs.chownSync(SAVED, saveOwner.uid, saveOwner.gid); fs.chmodSync(SAVED, 493); } catch (e) { saveErr = 'folder: ' + e.message; return; }
+  try { fs.chownSync(SAVED, 0, 0); fs.chmodSync(SAVED, 493); } catch (e) { saveErr = 'folder: ' + e.message; return; }
+  var SAVE_TMP = MEDIA + '/save';
+  try { if (!isMount(MEDIA)) throw new Error('fara tmpfs'); fs.mkdirSync(SAVE_TMP, 448); } catch (e) { if (e.code !== 'EEXIST') { saveErr = 'folder temporar: ' + e.message; return; } }
+  try { fs.chownSync(SAVE_TMP, saveOwner.uid, saveOwner.gid); fs.chmodSync(SAVE_TMP, 448); fs.readdirSync(SAVE_TMP).forEach(function (x) { try { fs.unlinkSync(SAVE_TMP + '/' + x); } catch (e) { /* */ } }); } catch (e) { saveErr = 'folder temporar: ' + e.message; return; }
   var EE = require('events'), job = new EE(); job.stdout = new EE(); job.stderr = new EE();
   var id = ++wSeq; wJobs[id] = job; saving = { id: it.id, title: it.title, job: id, started: Date.now() }; saveErr = null;
   var res = null, buf = '';
@@ -743,6 +762,13 @@ function saveNext() {
   job.on('close', function (code) {
     saving = null;
     if (res && res.filepath && fs.existsSync(res.filepath)) {
+      // from the tmpfs to the flash, as root's file
+      try {
+        var dest = SAVED + '/' + it.id + '.m4a';
+        fs.copyFileSync(res.filepath, dest + '.tmp'); fs.chownSync(dest + '.tmp', 0, 0); fs.chmodSync(dest + '.tmp', 420); fs.renameSync(dest + '.tmp', dest);
+        try { fs.unlinkSync(res.filepath); } catch (e) { /* */ }
+        res.filepath = dest;
+      } catch (e) { saveErr = 'nu am putut pastra piesa: ' + e.message; try { fs.unlinkSync(res.filepath); } catch (x) { /* */ } saveQ.shift(); return; }
       var ix = savedIndex().filter(function (x) { return x.id !== it.id; });
       var size = 0; try { size = fs.statSync(res.filepath).size; } catch (e) { /* */ }
       ix.unshift({ id: it.id, title: res.title || it.title, song: res.song, artist: res.artist, channel: res.channel || it.channel, duration: res.duration || it.duration, acodec: res.acodec, abr: res.abr, asr: res.asr, size: size, t: Date.now() });
@@ -755,7 +781,7 @@ function saveNext() {
       if (it.tries >= 2) saveQ.shift();
     }
   });
-  try { worker.stdin.write(JSON.stringify({ op: 'save', job: id, q: 'https://www.youtube.com/watch?v=' + it.id, dir: SAVED, whole: true, drc: saveOwner.drc !== false }) + '\n'); }
+  try { worker.stdin.write(JSON.stringify({ op: 'save', job: id, q: 'https://www.youtube.com/watch?v=' + it.id, dir: SAVE_TMP, whole: true, drc: saveOwner.drc !== false }) + '\n'); }
   catch (e) { delete wJobs[id]; saving = null; saveErr = 'worker: ' + e.message; }
 }
 setInterval(function () {
@@ -1152,6 +1178,7 @@ setInterval(function () {
 }, 250);
 
 setInterval(function () {
-  status({ version: '0.22.0', ytdlp: { ver: tools && tools.ytdlpVer, file: tools && tools.ytdlp, state: upd.state, latest: upd.latest, note: upd.note, checked: upd.checked }, saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.22.2', uncaught: uncaught, ytdlp: { ver: tools && tools.ytdlpVer, file: tools && tools.ytdlp, state: upd.state, latest: upd.latest, note: upd.note, checked: upd.checked }, saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
-process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); });
+var uncaught = '';
+process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); uncaught = new Date().toTimeString().slice(0, 8) + ' ' + String(e && e.stack || e).split('\n').slice(0, 3).join(' | ').slice(0, 300); });

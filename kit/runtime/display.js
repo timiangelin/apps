@@ -807,7 +807,14 @@ class Display {
         const sb = this.focusKey === 'scroll' && !this.sheet && this.pageScroll;
         if (sb === true) c.strokeRoundRect(hx + 6, FULL.headH + 6, W - hx - 12, H - this.barH() - FULL.headH - 12, 14, 3, G.withAlpha(t.sel || t.accent, 0.8));
         else if (sb && sb.bar) c.roundRect((sb.bar.x - 2) * k + pl.ox, sb.bar.y * k + pl.oy, (sb.bar.w + 4) * k, sb.bar.h * k, (sb.bar.w / 2 + 2) * k, t.sel || t.accent);
-        if (pt) c.strokeRoundRect(pt.x * k + pl.ox - 5, pt.y * k + pl.oy - 5, pt.w * k + 10, pt.h * k + 10, (pt.r != null ? pt.r : pt.h / 2) * k + 5, 3, t.sel || t.accent);
+        if (pt && this.screen && this.screen.focus === 'glass') {
+            // "glass": a frosted white sheet over the button and a bright rim with a soft halo, seen on any colour
+            const fx = pt.x * k + pl.ox, fy = pt.y * k + pl.oy, fw = pt.w * k, fh = pt.h * k, fr = (pt.r != null ? pt.r : pt.h / 2) * k;
+            c.strokeRoundRect(fx - 11, fy - 11, fw + 22, fh + 22, fr + 11, 6, G.withAlpha('#ffffff', 0.18));
+            c.roundRect(fx - 5, fy - 5, fw + 10, fh + 10, fr + 5, G.withAlpha('#ffffff', 0.26));
+            c.roundRect(fx + fr * 0.3, fy - 2, fw - fr * 0.6, Math.max(4, fh * 0.22), Math.max(2, fh * 0.11), G.withAlpha('#ffffff', 0.22));
+            c.strokeRoundRect(fx - 6, fy - 6, fw + 12, fh + 12, fr + 6, 3, G.withAlpha('#ffffff', 0.95));
+        } else if (pt) c.strokeRoundRect(pt.x * k + pl.ox - 5, pt.y * k + pl.oy - 5, pt.w * k + 10, pt.h * k + 10, (pt.r != null ? pt.r : pt.h / 2) * k + 5, 3, t.sel || t.accent);
         // the strip's bottom edge continues under the see-through part
         c.fillRect(sx, 0, W - sx, FULL.headH, HMI.headBg);
         c.fillRect(sx, FULL.headH - 2, W - sx, 2, G.withAlpha('#ffffff', 0.22));

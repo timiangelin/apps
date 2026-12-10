@@ -79,6 +79,7 @@ mgu.run({
       } catch (e) { live.push('sunet: ' + e.message); }
       // yt-dlp kept up to date by YT Player video (0.22.0+)
       var yst = playerStatus(), yd = yst && yst.ytdlp;
+      if (yst && yst.uncaught) live = live.concat(wrap('EROARE in YT Player video: ' + yst.uncaught, 105));
       if (yd) live = live.concat(['## YT-DLP (se actualizeaza singur)'], wrap('folosit: ' + (yd.ver || '?') + '   ·   cel mai nou: ' + (yd.latest || '?') + '   ·   ' + (yd.state || '') + (yd.note ? ': ' + yd.note : '') + (yd.checked ? '   ·   verificat ' + new Date(yd.checked).toTimeString().slice(0, 5) : ''), 105));
       // the last YouTube download, with its timeline: what took how long
       var ys0 = playerStatus(), yf0 = ys0 && ys0.fetch;
@@ -233,7 +234,7 @@ mgu.run({
     function request(op, q) {
       ytReq = Date.now(); ytOp = op;
       try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-request.json'), JSON.stringify({ op: op, q: q, t: ytReq, fast: false, drc: settingsYT.drc !== false, keep: (op === 'search' || op === 'related') && now ? now.id : '' })); if (op !== 'related') ytLine = op === 'search' ? 'Caut "' + q + '"...' : 'Descarc...'; }
-      catch (e) { ytLine = 'nu pot scrie cererea: ' + e.message; }
+      catch (e) { ytLine = /-122|EDQUOT|ENOSPC/.test(String(e.message)) ? 'memoria aplicatiei e plina: actualizeaza YT Player video (0.22.2+), elibereaza singur locul' : 'nu pot scrie cererea: ' + e.message; }
     }
     // fromResults: a tap in the list makes that list the queue; otherwise next/auto-next stay in the queue
     function playIndex(i, fromResults) {
@@ -1026,7 +1027,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.33.0', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.33.2', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');
