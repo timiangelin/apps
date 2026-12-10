@@ -24,9 +24,9 @@ var HOLD_S = 60, RENEW_MS = 40000, FADE_STEPS = 3, BRIGHT = 100;
 function hex(b) { return ('0' + (b & 255).toString(16)).slice(-2).toUpperCase(); }
 function clampB(v) { return Math.max(0, Math.min(0xfe, Math.round(v))); }
 
-function frame(bus, rgb, on, bright, hold) {
+function frame(bus, rgb, on, bright, hold, nad) {
   var br = bright == null ? BRIGHT : Math.max(0, Math.min(100, Math.round(bright)));
-  return BUSES[bus].concat(on ? [0, 1, br, clampB(rgb[0]), clampB(rgb[1]), clampB(rgb[2]), hold || HOLD_S] : [0, 0, 0, 0, 0, 0, 0]);
+  return BUSES[bus].concat(on ? [nad || 0, 1, br, clampB(rgb[0]), clampB(rgb[1]), clampB(rgb[2]), hold || HOLD_S] : [0, 0, 0, 0, 0, 0, 0]);
 }
 // every app gets every frame from the body controller: only this write's answer (6E DID) or its refusal counts
 function accept(f) { return function (u) { return (u[0] === 0x6e && u[1] === f[0] && u[2] === f[1]) || (u[0] === 0x7f && u[1] === 0x2e); }; }
@@ -35,21 +35,21 @@ function create(ctx, log) {
   var diag = null, initing = null;
   var want = null, shown = null, lastWrite = 0, releasing = false, busy = false;
   var fails = 0, pauseUntil = 0, writes = 0, err = '', state = 'oprit', buses = [true, true];
-  var pulse = null, busMs = 200, beatOn = false, beatBoth = false, shown2 = null, lastWrite2 = 0;     // the beat's next frame (the latest wins); how long one write takes, averaged
+  var pulse = null, busMs = 200, beatOn = false, beatBoth = false, beatDoors = false, map = null, mapErr = '', mapping = false, shown2 = null, lastWrite2 = 0;     // the beat's next frame (the latest wins); how long one write takes, averaged
 
   function init() {
     if (diag) return Promise.resolve(diag);
     if (!initing) initing = new (require('./kit/diag').Diag)(ctx.signals, log).init().then(function (d) { d.quiet = true; d.busyLog = false; diag = d; return d; });
     return initing;
   }
-  function write(rgb, on, bright, hold, only) {
+  function write(rgb, on, bright, hold, only, nad) {
     return init().then(function (d) {
       if (!d.p) throw new Error(d.error || 'fara legatura de diagnoza');
       var okN = 0, chain = Promise.resolve();
       [0, 1].forEach(function (bus) {
         if (!buses[bus] || (only != null && only !== bus)) return;
         chain = chain.then(function () {
-          var f = frame(bus, rgb, on, bright, hold), t0 = Date.now();
+          var f = frame(bus, rgb, on, bright, hold, nad), t0 = Date.now();
           return d.physical(BDC, 0x2e, f, 1500, accept(f), { retryBaseMs: 20, maxRetries: 10 }).then(function (r) {
             writes++;
             if (r && r[0] === 0x6e) busMs = busMs * 0.8 + (Date.now() - t0) * 0.2;
@@ -69,9 +69,9 @@ function create(ctx, log) {
     if (releasing) job = { rgb: [0, 0, 0], on: false };
     // beat mode: the beat's frames on LIN bus 1 alone (one write: a bright beat and a dim one fit in a beat), bus 2
     // keeps the still colour
-    else if (pulse) { job = { rgb: pulse.rgb, on: true, bright: pulse.bright, hold: 4, pulse: true, only: buses[1] ? pulse.only || 0 : 0 }; pulse = null; }
+    else if (pulse) { job = { rgb: pulse.rgb, on: true, bright: pulse.bright, hold: 4, pulse: true, only: pulse.nad ? pulse.only : buses[1] ? pulse.only || 0 : 0, nad: pulse.nad || 0 }; pulse = null; }
     else if (want && beatOn && !beatBoth && buses[1] && (!shown2 || shown2.join() !== want.join() || Date.now() - lastWrite2 > RENEW_MS)) job = { rgb: want, on: true, only: 1, still2: true };
-    else if (want && !beatOn) {
+    else if (want && (!beatOn || beatDoors)) {
       var changed = !shown || shown.join() !== want.join();
       if (changed && from && fadeK < FADE_STEPS) {
         // a short fade from the colour before: one step a write (two writes, ~0.4 s)
@@ -82,13 +82,13 @@ function create(ctx, log) {
     if (!job) return;
     busy = true;
     var target = want;
-    write(job.rgb, job.on, job.bright, job.hold, job.only).then(function (okN) {
+    write(job.rgb, job.on, job.bright, job.hold, job.only, job.nad).then(function (okN) {
       busy = false;
       if (okN > 0) {
         fails = 0; lastWrite = Date.now();
         if (!job.on) { releasing = false; shown = null; from = null; state = 'culoarea masinii'; return; }
         // a beat's frame: the still colour is written again once the beats stop (its hold is short)
-        if (job.pulse) { shown = null; from = null; state = 'in ritm'; return; }
+        if (job.pulse) { if (!job.nad) { shown = null; from = null; } state = 'in ritm'; return; }
         if (job.still2) { shown2 = job.rgb.slice(); lastWrite2 = Date.now(); return; }
         state = 'aprins';
         if (target !== want) return;              // a newer colour came meanwhile: its own fade goes on
@@ -119,8 +119,33 @@ function create(ctx, log) {
     // one frame of the beat effect, now (a frame still waiting is replaced: the latest wins)
     // beat mode: only the beat's frames go out (the still colour waits); off: the still colour is written again
     // both: the beat's frames go to both buses (left / right in turn), none keeps the still colour
-    beatMode: function (on, both) { if (beatOn && !on) { shown = null; from = null; } if (!beatOn && on) shown2 = null; beatOn = !!on; beatBoth = !!both; },
-    beat: function (rgb, bright, only) { if (rgb) { pulse = { rgb: rgb.map(clampB), bright: bright, only: only }; releasing = false; } },
+    beatMode: function (on, kind) {
+      if (beatOn && !on) { shown = null; from = null; }
+      if (!beatOn && on) shown2 = null;
+      beatOn = !!on; beatBoth = kind === 'all'; beatDoors = kind === 'doors';
+    },
+    beat: function (rgb, bright, only, nad) { if (rgb) { pulse = { rgb: rgb.map(clampB), bright: bright, only: only, nad: nad }; releasing = false; } },
+    // which light is where: the body controller's status read of both buses (it asks its modules first: seconds)
+    readMap: function (done) {
+      if (mapping) return;
+      mapping = true; mapErr = '';
+      var found = [], chain = init();
+      [[0xda, 0x5f], [0xe3, 0xd1]].forEach(function (did, bus) {
+        chain = chain.then(function (d) {
+          var acc = function (u) { return (u[0] === 0x62 && u[1] === did[0] && u[2] === did[1]) || (u[0] === 0x7f && u[1] === 0x22 && u[2] !== 0x78); };
+          return d.physical(BDC, 0x22, did, 15000, acc, { pendingTimeoutMs: 15000 }).then(function (r) {
+            if (r && r[0] === 0x62) {
+              for (var i = 0; i < 26; i++) { var o = 3 + i * 10; if (o + 10 > r.length) break; if (r[o] !== 0xff) found.push({ bus: bus, nad: i + 1, loc: r[o] }); }
+            } else mapErr = r ? 'BDC refuza citirea pe LIN ' + (bus + 1) : 'BDC nu a raspuns pe LIN ' + (bus + 1);
+            return d;
+          }, function (e) { mapErr = String(e && e.message || e); return d; });
+        });
+      });
+      chain.then(function () { mapping = false; if (found.length) map = found; if (done) done(found.length ? found : null, mapErr); }, function (e) { mapping = false; mapErr = String(e && e.message || e); if (done) done(null, mapErr); });
+    },
+    setMap: function (m) { map = m; },
+    map: function () { return map; },
+    mapInfo: function () { return { map: map, err: mapErr, busy: mapping }; },
     twoBuses: function () { return buses[1]; },
     // how long a frame takes to reach the lights (one write a bus): the beat's lead
     lead: function () { return busMs; },
