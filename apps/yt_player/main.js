@@ -674,10 +674,11 @@ mgu.run({
             var iv = bi + 1 < b.length ? b[bi + 1] - b[bi] : 0;
             var kind = beatKind(), doors = kind === 'doors' ? doorLights() : null;
             if (kind === 'sync') {
-              // the whole car together: every second beat a change (bright, then dim), bus 1 and bus 2 back to back
-              // around the beat (one write apart: the gateway takes one at a time)
+              // the whole car together: a change every fourth beat (bright for four beats, then dim for four), bus 1
+              // and bus 2 back to back around the beat (one write apart: the gateway takes one at a time, so the
+              // second half follows ~0.3 s later; over four beats that hardly shows)
               dimAt = 0;
-              if (bi % 2 === 0) amb.beat(col, (bi / 2) % 2 === 0 ? 60 + 40 * Math.max(0, Math.min(1, st)) : 4, 'both');
+              if (bi % 4 === 0) amb.beat(col, (bi / 4) % 2 === 0 ? 60 + 40 * Math.max(0, Math.min(1, st)) : 4, 'both');
             } else if (doors && doors.length) {
               // the doors only: their front lines in turn (one frame a beat), the rest keeps the cover's colour
               dimAt = 0;
@@ -1188,7 +1189,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.40.0', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.40.1', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');
