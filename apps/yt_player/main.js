@@ -182,7 +182,7 @@ mgu.run({
     var stopAt = 0, lastRecover = 0;
     var results = [], queue = [], qi = -1, now = null, endedAt = 0, wasPlaying = false, playStart = 0, playedMs = 0, lastTick = 0, viewAt = 0;
     // settings kept in the app's data folder: fast = quick start (the first seconds, the rest while it plays)
-    var settingsYT = { fast: false, radio: true, drc: true, resume: true };
+    var settingsYT = { fast: false, radio: true, drc: true, resume: true, searchRadio: true };
     try { settingsYT = Object.assign(settingsYT, JSON.parse(fs.readFileSync(path.join(ctx.dataDir, 'yt-settings.json'), 'utf8'))); } catch (e) { /* defaults */ }
     function saveSettings() { try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-settings.json'), JSON.stringify(settingsYT)); } catch (e) { /* */ } }
     // favourites and the songs played lately (written only when they change: the car's flash)
@@ -222,7 +222,9 @@ mgu.run({
     // fromResults: a tap in the list makes that list the queue; otherwise next/auto-next stay in the queue
     function playIndex(i, fromResults) {
       botRetry = 0;
-      if (fromResults) queue = results.slice();
+      // from a search: the song tapped, then radio (other songs of the kind), not the other versions of that song
+      if (fromResults && settingsYT.searchRadio !== false && results[i]) { queue = [results[i]]; i = 0; enqAfter = 0; }
+      else if (fromResults) queue = results.slice();
       if (!queue.length) { ytLine = 'Cauta intai ceva (butonul Cauta)'; return; }
       qi = (i + queue.length) % queue.length;
       now = queue[qi];
@@ -302,10 +304,16 @@ mgu.run({
         // radio: the songs YouTube plays after this one, added after the queue (not those already in it or heard lately)
         if (ytPlayed !== ytReq) {
           ytPlayed = ytReq; ytLine = lastPlayLine;
-          var seen = {};
-          queue.forEach(function (x) { seen[x.id] = 1; }); lib.recent.slice(0, 20).forEach(function (x) { seen[x.id] = 1; });
-          var add = (f.results || []).filter(function (r) { return r && r.id && !seen[r.id] && (!r.duration || r.duration < 1200); }).slice(0, 15)
-            .map(function (r) { return { id: r.id, title: ytUi.clean(r.title), channel: ytUi.clean(r.channel), duration: r.duration, radio: true }; });
+          var seen = {}, heard = queue.concat(lib.recent.slice(0, 20));
+          heard.forEach(function (x) { seen[x.id] = 1; });
+          var add = [];
+          (f.results || []).forEach(function (r) {
+            if (!r || !r.id || seen[r.id] || (r.duration && r.duration >= 1200) || add.length >= 15) return;
+            // not another version of a song already there (live, remix, cover of the same title)
+            var x = { id: r.id, title: ytUi.clean(r.title), channel: ytUi.clean(r.channel), duration: r.duration, radio: true };
+            if (heard.concat(add).some(function (y) { return sameSong(y.title, x.title); })) return;
+            seen[r.id] = 1; add.push(x);
+          });
           queue = queue.concat(add);
           audio.log('radio: ' + add.length + ' piese asemanatoare adaugate');
           writePrefetch();
@@ -347,6 +355,21 @@ mgu.run({
       }
     }
     var lastPlayLine = '', enqAfter = 0, startAsk = 0, startHeard = 0;
+    // the song's own name, without the artist, the brackets and the noise: "Florin Salam - Esti facuta pe inima mea
+    // (Bio Bio la Manele)" -> "esti facuta pe inima mea"
+    function songWords(t) {
+      t = String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      t = t.replace(/[\(\[\{][^\)\]\}]*[\)\]\}]/g, ' ').replace(/\|.*$/, ' ');
+      var k = t.indexOf(' - '); if (k >= 0) t = t.slice(k + 3);
+      t = t.replace(/\b(official|oficial|video|audio|videoclip|clip|live|lyrics?|hit|remix|cover|new|nou|nemuritor|\d{4})\b/g, ' ');
+      return t.split(/[^a-z0-9]+/).filter(function (w) { return w.length >= 3; });
+    }
+    function sameSong(a, b) {
+      var A = songWords(a), B = songWords(b);
+      if (A.length < 2 || B.length < 2) return false;
+      var inB = A.filter(function (w) { return B.indexOf(w) >= 0; }).length;
+      return inB / Math.min(A.length, B.length) >= 0.6;
+    }
     function writePrefetch() {
       var nx = queue.length > 1 ? queue[(qi + 1) % queue.length] : null;
       if (nx && now && nx.id !== now.id) {
@@ -484,6 +507,7 @@ mgu.run({
       ['radio', 'Radio automat: la finalul listei continua cu piese asemanatoare'],
       ['drc', 'Volum egal intre piese (volumul stabil YouTube)'],
       ['resume', 'Reluare automata a ultimei piese la pornirea masinii'],
+      ['searchRadio', 'Din cautare: dupa piesa aleasa, radio (nu alte versiuni ale ei)'],
       ['fast', 'Pornire rapida (test: poate face o pauza in piesa)']
     ];
     function setVal(k) { return k === 'fast' ? !!settingsYT.fast : settingsYT[k] !== false; }
@@ -819,7 +843,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.27.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
+        c.text('v0.28.0', W - 60, 70, 30, '#666666', { literal: true, align: 'right' });
         var from = (page - 1) * PER_PAGE;
         var chunk = allLines().slice(from, from + PER_PAGE);
         chunk.forEach(function (s, i) {
