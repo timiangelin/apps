@@ -2,8 +2,12 @@
   "id": "yt_player",
   "title": "MEDIA YOUTUBE",
   "description": "YouTube in masina: cautare cu tastatura pe ecran, redare prin playerul media BMW, urmatoarea piesa automat.",
-  "version": "0.35.0",
-  "requires": { "ytp-player": "0.22.2", "jap-ridetube-d": "0.3.0", "jap-node22": "22.0.0" },
+  "version": "0.36.0",
+  "requires": {
+    "ytp-player": "0.22.2",
+    "jap-ridetube-d": "0.3.0",
+    "jap-node22": "22.0.0"
+  },
   "vendor": "timiangelin",
   "loggingId": "OAY1",
   "iconGlyph": "YT",
@@ -70,6 +74,16 @@
       "statusSpecialFunctionButton2": "rs",
       "statusPTTButton1": "rs",
       "statusTelephoneButton": "rs"
+    },
+    "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
+      "_optional": "the interior ambient lights in the cover's colour (body controller, UDS 2E DA5E / E3D1)",
+      "_instances": "SystemFunctionsInternalTasuInst1",
+      "_methods": [
+        "sendTasuRequest"
+      ],
+      "_broadcasts": [
+        "sendTasuResponse"
+      ]
     }
   },
   "screens": [
