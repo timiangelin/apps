@@ -2,9 +2,9 @@
   "id": "yt_player",
   "title": "MEDIA YOUTUBE",
   "description": "YouTube in masina: cautare cu tastatura pe ecran, redare prin playerul media BMW, urmatoarea piesa automat.",
-  "version": "0.42.1",
+  "version": "0.42.2",
   "requires": {
-    "ytp-player": "0.26.0",
+    "ytp-player": "0.27.0",
     "jap-ridetube-d": "0.3.0",
     "jap-node22": "22.0.0"
   },
