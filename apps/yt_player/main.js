@@ -73,6 +73,14 @@ mgu.run({
       var live = [];
       // first, for now: for an equalizer on every car: what the audio manager and the catalog offer
       try { var ai = amb.info(); live.push('lumini ambientale: ' + (settingsYT.ambient ? 'DA' : 'NU') + '   ·   ' + ai.state + (ai.rgb ? '   ·   rgb ' + ai.rgb.join(',') : '') + '   ·   ' + ai.writes + ' scrieri, ' + ai.ms + ' ms una' + (ai.lin2 ? '' : '   ·   fara LIN 2') + (ai.err ? '   ·   ' + ai.err : '')); } catch (e) { /* */ }
+      try {
+        var mst = playerStatus(), mm = mst && mst.mic;
+        if (mm && mm.at) {
+          live.push('## MICROFON (test)  ·  ' + mm.state + (mm.best ? '  ·  ' + mm.best : ''));
+          (mm.info || []).forEach(function (x) { live = live.concat(wrap(x, 105)); });
+          (mm.results || []).forEach(function (r) { live = live.concat(wrap(r.dev + ' (' + r.ch + ' canale, ' + r.rate + ' Hz): ' + (r.ok ? r.levels : 'EROARE ' + r.err), 105)); });
+        }
+      } catch (e) { /* */ }
       live.push('## SUNET (pentru egalizator)');
       try {
         var vi = vol && vol.info();
@@ -612,6 +620,7 @@ mgu.run({
       if (playing && lastTick) playedMs += t - lastTick;
       lastTick = t;
       if (playing) wasPlaying = true;
+      if (t < micHold) { wasPlaying = false; return; }        // the microphone test is playing
       var busy = ytReq && ytPlayed !== ytReq;              // a fetch in flight
       if (busy || t - playStart < 15000) return;
       // quick start: if the car's player stopped before the end (it may have read the file while it was still
@@ -640,6 +649,40 @@ mgu.run({
     var thumbFor = '', thumbTry = 0, coverRgb = null;
     // the interior lights in the cover's colour while our song plays (settings: off by default)
     var amb = ambientYt.create(ctx, ctx.log), ambOffSince = 0;
+    // ---- microphone test (ytp-player 0.25.0+): it records 4 s from every microphone it finds, we play the loudest back
+    var micReq = 0, micPlayed = 0, micHold = 0, micBack = null, micMsg = '';
+    function micStart() {
+      if (micReq && Date.now() - micReq < 25000 && !micPlayed) return;
+      micReq = Date.now(); micPlayed = 0; micMsg = 'pornesc...';
+      try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-mic.json'), JSON.stringify({ t: micReq })); audio.log('test microfon cerut'); }
+      catch (e) { micMsg = 'nu pot scrie cererea: ' + e.message; }
+    }
+    function micStatus() { var st = playerStatus(), m = st && st.mic; return m && m.at >= micReq - 3000 ? m : null; }
+    function micText() {
+      if (!micReq || Date.now() - micReq > 120000) return '';
+      var m = micStatus();
+      if (!m) return Date.now() - micReq > 6000 ? 'serviciul nu raspunde (actualizeaza YT Player video la 0.25.0)' : micMsg;
+      if (micPlayed) return micMsg;
+      return m.state + (m.best ? '  ·  ' + m.best : '');
+    }
+    function micTick() {
+      if (micBack && Date.now() > micHold) {
+        // the song that was playing goes on from where it was
+        var b = micBack; micBack = null;
+        if (now && now.id === b.id) { var v0 = view; resume = { id: b.id, pos: b.pos }; playIndex(qi); view = v0; }
+      }
+      if (!micReq || micPlayed || Date.now() - micReq > 60000) return;
+      var m = micStatus();
+      if (!m || !m.t || m.t < micReq) return;
+      micPlayed = Date.now();
+      (m.results || []).forEach(function (r) { audio.log('microfon ' + r.dev + ': ' + (r.ok ? r.levels : 'eroare ' + r.err)); });
+      if (!m.file) { micMsg = m.state; return; }
+      var playing = /STATE_PLAY/.test(audio.state()) && !audio.isMuted() && audio.ownsAudio();
+      micBack = playing && now ? { id: now.id, pos: playedMs } : null;
+      micHold = Date.now() + 9000;
+      micMsg = 'ascult inregistrarea  ·  ' + m.best + (/liniste/.test(m.state) ? '  ·  E LINISTE' : '');
+      audio.playPath(m.file, { id: 'mictest', title: 'Test microfon', artist: 'MEDIA YOUTUBE', next: [] });
+    }
     function ambientTick() {
       var st = audio.state(), playing = /STATE_PLAY/.test(st) && !audio.isMuted() && audio.ownsAudio();
       var rgb = coverRgb && now && coverRgb.id === now.id ? coverRgb.rgb : null;
@@ -695,7 +738,7 @@ mgu.run({
     var libS = { tab: 'fav', sy: 0, max: 0, del: false };   // sy: how far the list is scrolled (px)
     var LIB_TABS = [['queue', 'URMEAZA'], ['fav', 'FAVORITE'], ['recent', 'RECENTE'], ['saved', 'SALVATE'], ['set', 'SETARI']];
     var TAB_W = 255, TAB_STEP = 265;
-    var LIB_ROWS = 5, LIB_Y0 = 90, LIB_RH = 70, LIB_VIEW = 350, SET_RH = 52, SET_STEP = 57;
+    var LIB_ROWS = 5, LIB_Y0 = 90, LIB_RH = 70, LIB_VIEW = 350, SET_RH = 46, SET_STEP = 51;
     function libList() {
       if (libS.tab === 'queue') return queue;
       if (libS.tab === 'fav') return lib.fav;
@@ -710,6 +753,7 @@ mgu.run({
       ['searchRadio', 'Din cautare: dupa piesa aleasa, radio (nu alte versiuni ale ei)'],
       ['ambient', 'Luminile ambientale in culoarea copertei piesei'],
       ['eq', 'Egalizator: joase, inalte, balans, fader'],
+      ['mic', 'Test microfon: inregistreaza 4 s si ti le reda (pentru mesaje vocale)'],
       ['diag', 'Diagnostic (pentru depanare: ce face playerul, descarcarea, sunetul)']
     ];
     function setVal(k) { return k === 'fast' || k === 'ambient' ? !!settingsYT[k] : settingsYT[k] !== false; }
@@ -751,15 +795,22 @@ mgu.run({
         SETTINGS_ROWS.forEach(function (r, i) {
           var y = LIB_Y0 + i * SET_STEP;
           c.roundRect(40, y, 1520, SET_RH, 14, '#ffffff12');
-          c.text(r[1], 70, y + 35, 26, '#ffffff', { literal: true });
+          if (r[0] === 'mic') {
+            var ms = micText(), talk = /vorbeste/i.test(ms);
+            c.text(ms ? fit(c, 'Microfon: ' + ms, 1250, 24) : r[1], 70, y + 32, 24, talk ? '#ffd23f' : '#ffffff', { literal: true });
+            c.roundRect(1350, y + 5, 190, 36, 18, talk ? '#e1001a' : '#e67e22');
+            c.text(talk ? 'VORBESTE!' : 'PORNESTE', 1445, y + 32, 23, '#ffffff', { literal: true, align: 'center' });
+            return;
+          }
+          c.text(r[1], 70, y + 32, 24, '#ffffff', { literal: true });
           if (r[0] === 'diag' || r[0] === 'eq') {
-            c.roundRect(1350, y + 6, 190, 40, 20, r[0] === 'eq' ? '#8e44ad' : '#2e86de');
-            c.text('DESCHIDE', 1445, y + 35, 25, '#ffffff', { literal: true, align: 'center' });
+            c.roundRect(1350, y + 5, 190, 36, 18, r[0] === 'eq' ? '#8e44ad' : '#2e86de');
+            c.text('DESCHIDE', 1445, y + 32, 23, '#ffffff', { literal: true, align: 'center' });
             return;
           }
           var v = setVal(r[0]);
-          c.roundRect(1390, y + 6, 150, 40, 20, v ? '#1f8b4c' : '#5a5f75');
-          c.text(v ? 'DA' : 'NU', 1465, y + 35, 26, '#ffffff', { literal: true, align: 'center' });
+          c.roundRect(1390, y + 5, 150, 36, 18, v ? '#1f8b4c' : '#5a5f75');
+          c.text(v ? 'DA' : 'NU', 1465, y + 32, 24, '#ffffff', { literal: true, align: 'center' });
         });
         return;
       }
@@ -824,6 +875,7 @@ mgu.run({
           var k = SETTINGS_ROWS[r][0];
           if (k === 'diag') { view = 'player'; page = 1; return; }
           if (k === 'eq') { view = 'eq'; eqFrom = 'lib'; eqBase(); return; }
+          if (k === 'mic') { micStart(); return; }
           settingsYT[k] = !setVal(k); saveSettings();
           audio.log('setare ' + k + ': ' + (settingsYT[k] ? 'DA' : 'NU'));
         }
@@ -1013,6 +1065,7 @@ mgu.run({
         if (now && now.growing && pst && pst.fetch && pst.fetch.id === now.id && pst.fetch.grown) { now.growing = false; audio.log('rapid: piesa descarcata toata'); }
         ytLast = Date.now(); if (ytReq) ytWatch(pst); autoNext();
         try { loadThumb(); ambientTick(); } catch (e) { /* lights: never stop the player */ }
+        try { micTick(); } catch (e) { audio.log('test microfon: ' + e.message); }
         if (VIDEO_ON) {   // (the car's flash: written only while the video is on)
           var vid = now && playingId && now.id === playingId;
           fs.writeFileSync(path.join(ctx.dataDir, 'yt-video.json'), JSON.stringify(vid ? {
@@ -1087,7 +1140,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.41.0', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.42.0', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');

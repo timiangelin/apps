@@ -1178,8 +1178,161 @@ setInterval(function () {
   video.pos = pos;
 }, 250);
 
+// ---- microphone test (MEDIA YOUTUBE: for voice messages): the app asks (yt-mic.json { t }), we look for the car's
+// microphones (ALSA capture devices, PulseAudio sources) and record 4 s from all of them at once; the loudest
+// recording becomes MEDIA/mictest.wav (48 kHz stereo, raised to a clear level) for the app to play back.
+var MIC_SECS = 4, micLast = 0;
+var mic = { state: 'nefacut', at: 0, info: [], results: [], file: '', best: '' };
+function micWhich(n) {
+  var ds = ['/usr/bin', '/bin', '/usr/sbin', '/sbin', '/usr/local/bin', '/opt/bin'];
+  for (var i = 0; i < ds.length; i++) { try { fs.accessSync(ds[i] + '/' + n, fs.constants.X_OK); return ds[i] + '/' + n; } catch (e) { /* */ } }
+  return '';
+}
+function micRead(f) { try { return fs.readFileSync(f, 'utf8'); } catch (e) { return ''; } }
+function micRun(bin, args, ms, cb) {
+  var out = '', err = '', done = false, k;
+  try { k = cp.spawn(bin, args, { env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'C', HOME: '/tmp' } }); }
+  catch (e) { return cb(-1, '', e.message); }
+  var t = setTimeout(function () { try { k.kill('SIGKILL'); } catch (e) { /* */ } }, ms);
+  k.stdout.on('data', function (b) { if (out.length < 20000) out += b; });
+  k.stderr.on('data', function (b) { if (err.length < 4000) err += b; });
+  k.on('error', function (e) { err += e.message; });
+  k.on('close', function (code) { if (done) return; done = true; clearTimeout(t); cb(code, out, err); });
+}
+// the capture devices: /proc/asound/pcm lines "00-02: name : name : playback 1 : capture 1"
+function micDevices() {
+  var cards = {};
+  micRead('/proc/asound/cards').split('\n').forEach(function (l) { var m = /^\s*(\d+)\s+\[(\S+)\s*\]/.exec(l); if (m) cards[+m[1]] = m[2]; });
+  return micRead('/proc/asound/pcm').split('\n').map(function (l) {
+    var m = /^(\d+)-(\d+):\s*([^:]*):.*capture\s+(\d+)/.exec(l);
+    return m ? { c: +m[1], d: +m[2], name: (cards[+m[1]] || 'card' + m[1]) + '/' + m[3].trim() } : null;
+  }).filter(Boolean);
+}
+// what a device takes (arecord --dump-hw-params): formats, channels, rates
+function micParams(txt) {
+  var g = function (k) { var m = new RegExp('^' + k + ':\\s*(.*)$', 'm').exec(txt); return m ? m[1].trim() : ''; };
+  var nums = function (s) { return (s.match(/\d+/g) || []).map(Number); };
+  var ch = nums(g('CHANNELS')), rt = nums(g('RATE'));
+  return { fmt: g('FORMAT'), chMin: ch[0] || 1, chMax: ch[ch.length - 1] || 2, rates: rt, raw: [g('FORMAT'), 'canale ' + g('CHANNELS'), 'rata ' + g('RATE')].join(', ') };
+}
+// raw S16LE interleaved -> per channel: rms and peak (0..1), and the channel with the most sound
+function micLevels(buf, ch) {
+  var n = Math.floor(buf.length / 2 / ch), sum = [], pk = [];
+  for (var c = 0; c < ch; c++) { sum.push(0); pk.push(0); }
+  var skip = Math.min(n, 4800);                      // the first 0.1 s (a click when the device opens)
+  for (var i = skip; i < n; i++) for (c = 0; c < ch; c++) {
+    var v = buf.readInt16LE((i * ch + c) * 2) / 32768; sum[c] += v * v; if (Math.abs(v) > pk[c]) pk[c] = Math.abs(v);
+  }
+  var rms = sum.map(function (s) { return n > skip ? Math.sqrt(s / (n - skip)) : 0; });
+  var best = 0; rms.forEach(function (r, c) { if (r > rms[best]) best = c; });
+  return { rms: rms, peak: pk, best: best, frames: n };
+}
+// the loudest channel, at <rate>, to 48 kHz stereo 16-bit WAV raised to a peak of ~0.8 (at most x30)
+function micWav(buf, ch, rate, c) {
+  var n = Math.floor(buf.length / 2 / ch), x = new Float32Array(n), pk = 0, mean = 0;
+  for (var i = 0; i < n; i++) { x[i] = buf.readInt16LE((i * ch + c) * 2) / 32768; mean += x[i]; }
+  mean /= n || 1;
+  for (i = 0; i < n; i++) { x[i] -= mean; if (i > 4800 && Math.abs(x[i]) > pk) pk = Math.abs(x[i]); }
+  var gain = Math.min(30, pk > 0 ? 0.8 / pk : 1), R = 48000, m = Math.floor(n * R / rate), out = Buffer.alloc(44 + m * 4);
+  out.write('RIFF', 0); out.writeUInt32LE(36 + m * 4, 4); out.write('WAVE', 8); out.write('fmt ', 12);
+  out.writeUInt32LE(16, 16); out.writeUInt16LE(1, 20); out.writeUInt16LE(2, 22); out.writeUInt32LE(R, 24);
+  out.writeUInt32LE(R * 4, 28); out.writeUInt16LE(4, 32); out.writeUInt16LE(16, 34); out.write('data', 36); out.writeUInt32LE(m * 4, 40);
+  for (var j = 0; j < m; j++) {
+    var p = j * rate / R, a = Math.floor(p), f = p - a, v = (x[a] || 0) * (1 - f) + (x[a + 1] || 0) * f;
+    var s = Math.max(-32767, Math.min(32767, Math.round(v * gain * 32767 * Math.min(1, j / 2400, (m - j) / 2400))));
+    out.writeInt16LE(s, 44 + j * 4); out.writeInt16LE(s, 46 + j * 4);
+  }
+  return { wav: out, gain: gain };
+}
+function micTest() {
+  mic = { state: 'caut microfoanele', at: Date.now(), info: [], results: [], file: '', best: '' };
+  var arec = micWhich('arecord'), parec = micWhich('parecord'), pactl = micWhich('pactl'), gst = micWhich('gst-launch-1.0');
+  mic.info.push('unelte: arecord ' + (arec ? 'da' : 'nu') + ', parecord ' + (parec ? 'da' : 'nu') + ', gstreamer ' + (gst ? 'da' : 'nu'));
+  var snd = []; try { snd = fs.readdirSync('/dev/snd'); } catch (e) { /* */ }
+  mic.info.push('/dev/snd: ' + (snd.join(' ') || 'nimic').slice(0, 300));
+  var procs = []; try { fs.readdirSync('/proc').forEach(function (p) { if (/^\d+$/.test(p)) { var c = micRead('/proc/' + p + '/comm').trim(); if (/pulse|pipewire|audio|speech|sds|nuance|cerence|hfp|phone|tel|asr|vr/i.test(c) && procs.indexOf(c) < 0) procs.push(c); } }); } catch (e) { /* */ }
+  mic.info.push('procese de sunet: ' + (procs.join(' ') || '-').slice(0, 400));
+  var devs = micDevices();
+  mic.info.push('dispozitive de inregistrare ALSA: ' + (devs.length ? devs.map(function (d) { return 'hw:' + d.c + ',' + d.d + ' ' + d.name; }).join(' | ') : 'niciunul').slice(0, 600));
+  var jobs = [];
+  function finish() {
+    var best = null;
+    mic.results.forEach(function (r) { if (r.ok && (!best || r.rms > best.rms)) best = r; });
+    if (!best) { mic.state = jobs.length ? 'nicio inregistrare reusita' : 'nu am gasit microfoane'; return; }
+    try {
+      var w = micWav(best.buf, best.ch, best.rate, best.chan);
+      fs.writeFileSync(MEDIA + '/mictest.wav', w.wav, { mode: 420 }); fs.chmodSync(MEDIA + '/mictest.wav', 420);
+      mic.file = MEDIA + '/mictest.wav'; mic.best = best.dev + ' canal ' + (best.chan + 1) + ', marit x' + w.gain.toFixed(1);
+      mic.state = best.rms < 0.0005 ? 'gata, dar e liniste (microfon mut sau neconectat?)' : 'gata';
+    } catch (e) { mic.state = 'eroare: ' + e.message; }
+    mic.results.forEach(function (r) { delete r.buf; });
+    mic.t = Date.now();
+  }
+  function record(dev, bin, args, ch, rate, file) {
+    jobs.push(function (next) {
+      micRun(bin, args, (MIC_SECS + 4) * 1000, function (code, out, err) {
+        var r = { dev: dev, ok: false, ch: ch, rate: rate };
+        var b = null; try { b = fs.readFileSync(file); fs.unlinkSync(file); } catch (e) { /* */ }
+        if (b && b.length > rate * ch * 2) {
+          var L = micLevels(b, ch);
+          r.ok = true; r.buf = b; r.chan = L.best; r.rms = L.rms[L.best];
+          r.levels = L.rms.map(function (v, c) { return 'c' + (c + 1) + ' ' + (20 * Math.log10(v || 1e-6)).toFixed(0) + 'dB/varf ' + Math.round(L.peak[c] * 100) + '%'; }).join(' ');
+        } else r.err = (err || ('cod ' + code)).trim().split('\n').slice(-1)[0].slice(0, 160);
+        mic.results.push(r); next();
+      });
+    });
+  }
+  mic.state = 'inregistrez ' + MIC_SECS + ' s: vorbeste acum!';
+  var probes = [];
+  if (arec) devs.forEach(function (d) {
+    probes.push(function (next) {
+      micRun(arec, ['-D', 'hw:' + d.c + ',' + d.d, '--dump-hw-params', '-d', '1', '/dev/null'], 4000, function (code, out, err) {
+        var p = micParams(out + '\n' + err), ch = Math.max(1, Math.min(8, p.chMax)), rate = p.rates.indexOf(48000) >= 0 || (p.rates[0] <= 48000 && p.rates[p.rates.length - 1] >= 48000) ? 48000 : (p.rates[0] || 16000);
+        mic.info.push('hw:' + d.c + ',' + d.d + ': ' + (p.fmt ? p.raw : (err.trim().split('\n').slice(-1)[0] || 'fara raspuns')).slice(0, 200));
+        var f = '/run/ytp-player/mic-' + d.c + '-' + d.d + '.raw';
+        record('hw:' + d.c + ',' + d.d + ' ' + d.name, arec, ['-D', 'plughw:' + d.c + ',' + d.d, '-f', 'S16_LE', '-r', String(rate), '-c', String(ch), '-t', 'raw', '-d', String(MIC_SECS), f], ch, rate, f);
+        next();
+      });
+    });
+  });
+  if (parec && pactl) probes.push(function (next) {
+    micRun(pactl, ['list', 'short', 'sources'], 4000, function (code, out, err) {
+      var srcs = out.split('\n').map(function (l) { return l.split('\t')[1]; }).filter(function (s) { return s && !/\.monitor$/.test(s); });
+      mic.info.push('surse PulseAudio: ' + (srcs.join(' ') || (err.trim() || 'niciuna')).slice(0, 300));
+      srcs.slice(0, 6).forEach(function (s, i) {
+        var f = '/run/ytp-player/mic-pa' + i + '.raw';
+        record('pulse ' + s, '/bin/sh', ['-c', 'exec "$0" --raw --format=s16le --rate=48000 --channels=2 -d "$1" > "$2" & p=$!; sleep ' + MIC_SECS + '; kill $p', parec, s, f], 2, 48000, f);
+      });
+      next();
+    });
+  });
+  if (!arec && gst) devs.forEach(function (d) {
+    var f = '/run/ytp-player/mic-g' + d.c + '-' + d.d + '.raw';
+    record('gst hw:' + d.c + ',' + d.d + ' ' + d.name, gst, ['-q', 'alsasrc', 'device=hw:' + d.c + ',' + d.d, 'num-buffers=' + (MIC_SECS * 100), 'blocksize=1920', '!', 'audioconvert', '!', 'audioresample', '!', 'audio/x-raw,format=S16LE,rate=48000,channels=2', '!', 'filesink', 'location=' + f], 2, 48000, f);
+  });
+  // the probes one after another (quick), then every recording at the same time
+  (function step(i) {
+    if (i < probes.length) return probes[i](function () { step(i + 1); });
+    if (!jobs.length) return finish();
+    mic.state = 'inregistrez ' + MIC_SECS + ' s: vorbeste acum!';
+    var left = jobs.length;
+    jobs.forEach(function (j) { j(function () { if (--left === 0) finish(); }); });
+  })(0);
+}
 setInterval(function () {
-  status({ version: '0.24.0', uncaught: uncaught, ytdlp: { ver: tools && tools.ytdlpVer, file: tools && tools.ytdlp, state: upd.state, latest: upd.latest, note: upd.note, checked: upd.checked }, saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  var base = '/var/opt/public/oap', dirs;
+  try { dirs = fs.readdirSync(base); } catch (e) { return; }
+  dirs.forEach(function (d) {
+    var r = null; try { r = JSON.parse(fs.readFileSync(base + '/' + d + '/data/yt-mic.json', 'utf8')); } catch (e) { return; }
+    if (!r || !r.t || r.t <= micLast || Date.now() - r.t > 30000) return;
+    micLast = r.t;
+    if (/caut|inregistrez/.test(mic.state) && Date.now() - mic.at < 30000) return;
+    try { micTest(); } catch (e) { mic.state = 'eroare: ' + e.message; }
+  });
+}, 1000);
+
+setInterval(function () {
+  status({ version: '0.25.0', mic: { state: mic.state, at: mic.at, t: mic.t, info: mic.info, results: mic.results, file: mic.file, best: mic.best }, uncaught: uncaught, ytdlp: { ver: tools && tools.ytdlpVer, file: tools && tools.ytdlp, state: upd.state, latest: upd.latest, note: upd.note, checked: upd.checked }, saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 var uncaught = '';
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); uncaught = new Date().toTimeString().slice(0, 8) + ' ' + String(e && e.stack || e).split('\n').slice(0, 3).join(' | ').slice(0, 300); });
