@@ -335,7 +335,8 @@ mgu.run({
           ytPlayed = ytReq; ytLine = lastPlayLine; audio.log('radio: nu am gasit piese asemanatoare (' + (f.error || '') + ')');
           // once more, 20 s later (a slow network), while this is still the last song
           var rr = f.q && /v=([A-Za-z0-9_-]{11})/.exec(f.q), rid2 = rr ? rr[1] : (now && now.id);
-          if (now && now.id === rid2 && radioTries < 1) { radioTries++; setTimeout(function () { if (now && now.id === rid2 && qi >= queue.length - 1 && ytPlayed === ytReq) request('related', rid2); }, 20000); }
+          if (now && now.id === rid2 && radioTries < 1) { radioTries++; setTimeout(function () { if (now && now.id === rid2 && qi >= queue.length - 1 && ytPlayed === ytReq) request('related', rid2); }, radioThenPlay === rid2 ? 3000 : 20000); }
+          else if (radioThenPlay && radioThenPlay === rid2) { radioThenPlay = ''; ytLine = lastPlayLine = 'Lista s-a terminat: radioul nu a gasit piese asemanatoare (cauta altceva)'; }
         }
       }
       else if (f.state === 'eroare') {
@@ -376,6 +377,7 @@ mgu.run({
           audio.log('radio: ' + add.length + ' piese asemanatoare adaugate');
           // the song before could not be played: the first of these starts now
           if (radioThenPlay && now && now.id === radioThenPlay && add.length && qi === queue.length - add.length - 1) { radioThenPlay = ''; playIndex(qi + 1); return; }
+          if (radioThenPlay && !add.length) ytLine = lastPlayLine = 'Lista s-a terminat: radioul nu a gasit piese noi (cauta altceva)';
           radioThenPlay = '';
           writePrefetch();
         }
@@ -658,6 +660,12 @@ mgu.run({
       if (wasPlaying && nearEnd && /STATE_STOP/.test(st) && queue.length && t - endedAt > 5000) {
         endedAt = t; wasPlaying = false;
         if (inParts && now.part < now.parts) request('part', now.id + '#p' + (now.part + 1));   // the mix goes on
+        else if (qi >= queue.length - 1 && settingsYT.radio !== false && now) {
+          // the last song ended before the radio's songs came: they start when they come, not this song again
+          radioThenPlay = now.id; radioTries = 0;
+          audio.log('lista s-a terminat: astept radioul');
+          request('related', now.id);
+        }
         else playIndex(qi + 1);
       }
     }
@@ -1243,7 +1251,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.46.1', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.46.2', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');
