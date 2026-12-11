@@ -176,16 +176,18 @@ function create(ctx, log) {
  * the most counted hue's average, made full and bright for the LEDs. A grey cover: a warm white.
  */
 function coverColour(buf, w, h) {
+  // the cover's own colour, as the eye takes it: the strongest hue by area and saturation. Darker areas count too
+  // (a navy background is part of the picture), skin tones count less (faces are on most covers and would turn
+  // every song orange), and the hue is kept as it is: only made full and bright for the LEDs.
   var BINS = 24, wsum = new Array(BINS).fill(0), rs = new Array(BINS).fill(0), gs = new Array(BINS).fill(0), bs = new Array(BINS).fill(0);
   for (var y = 0; y < h; y += 3) {
     for (var x = 0; x < w; x += 3) {
       var o = (y * w + x) * 4, r = buf[o], g = buf[o + 1], b = buf[o + 2];
       var mx = Math.max(r, g, b), mn = Math.min(r, g, b), v = mx / 255, s = mx ? (mx - mn) / mx : 0;
-      if (v < 0.25 || s < 0.3) continue;
-      var hh;
-      if (mx === r) hh = ((g - b) / (mx - mn)) % 6; else if (mx === g) hh = (b - r) / (mx - mn) + 2; else hh = (r - g) / (mx - mn) + 4;
-      hh = (hh * 60 + 360) % 360;
-      var bin = Math.floor(hh / (360 / BINS)) % BINS, wt = s * v * s;
+      if (v < 0.15 || s < 0.25) continue;
+      var hh = hueOf([r, g, b]);
+      var bin = Math.floor(hh / (360 / BINS)) % BINS, wt = s * s * Math.min(1, v / 0.5);
+      if (hh >= 8 && hh <= 45 && s < 0.7) wt *= 0.35;      // skin
       wsum[bin] += wt; rs[bin] += r * wt; gs[bin] += g * wt; bs[bin] += b * wt;
     }
   }
@@ -196,13 +198,13 @@ function coverColour(buf, w, h) {
     if (t > bw) { bw = t; best = i; }
   }
   if (best < 0 || wsum[best] < 2) return [254, 200, 150];
-  return vivid(best);
-  function vivid(bin) {
-    var c = [rs[bin] / wsum[bin], gs[bin] / wsum[bin], bs[bin] / wsum[bin]];
-    // vivid for LEDs: the strongest channel full, the weakest pulled down
-    var mx2 = Math.max(c[0], c[1], c[2]), mn2 = Math.min(c[0], c[1], c[2]);
-    return c.map(function (v) { var n = (v - mn2) / Math.max(1, mx2 - mn2); return Math.round(254 * Math.pow(n, 1.4)); });
-  }
+  return ledColour(hueOf([rs[best] / wsum[best], gs[best] / wsum[best], bs[best] / wsum[best]]));
+}
+/** A hue (degrees) as a full, bright LED colour: the hue kept (amber stays amber, not red). */
+function ledColour(hh) {
+  if (hh < 0) return [254, 200, 150];
+  var k = function (n) { var q = (n + hh / 60) % 6; return Math.round(254 * (1 - Math.max(0, Math.min(1, q, 4 - q)))); };
+  return [k(5), k(3), k(1)];
 }
 
 /** The cover's second colour, for the loud parts of the beat effect: the strongest hue at least 60 degrees from the
