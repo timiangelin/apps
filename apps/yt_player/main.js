@@ -164,7 +164,7 @@ mgu.run({
     // view: 'player' (page 0), 'keys' (search keyboard), 'results'; page >= 1 = diagnostic
     var view = 'player';
     ctx.ui.onClick('BTN_NEXT', function () {          // Diagnostic: through the pages, then back to the player
-      if (view !== 'player') { view = 'player'; page = 1; return; }
+      if (view !== 'player') { if (view === 'results') writePrefetch(); view = 'player'; page = 1; return; }
       page = (page + 1) % pages();
     });
     ctx.ui.onClick('BTN_SEARCH', function () { page = 0; view = 'keys'; viewAt = Date.now(); });
@@ -276,7 +276,7 @@ mgu.run({
         var r = ui.tapKeys(x, y);
         if (r === 'search') { results = []; view = 'results'; viewAt = Date.now(); request('search', ui.text()); }
         else if (r === 'back') view = 'player';
-      } else if (view === 'results' && y <= 80 && x >= RES_BTNS.search) { viewAt = Date.now(); view = x >= RES_BTNS.back ? 'player' : 'keys'; }
+      } else if (view === 'results' && y <= 80 && x >= RES_BTNS.search) { viewAt = Date.now(); view = x >= RES_BTNS.back ? 'player' : 'keys'; if (view === 'player') writePrefetch(); }
       else if (view === 'results') {
         var i = ui.tapResults(x, y);
         if (i >= 0) { viewAt = Date.now(); playIndex(i, true); }
@@ -357,7 +357,7 @@ mgu.run({
           else if (now && settingsYT.radio !== false) { audio.log('clip care nu se poate asculta: radio de la el'); ytLine += '   ·   caut piese asemanatoare...'; var bid = now.id; radioThenPlay = bid; setTimeout(function () { if (now && now.id === bid && qi >= queue.length - 1) request('related', bid); }, 1500); }
         }
       }
-      else if (f.state === 'gata' && f.op === 'search') { ytPlayed = ytReq; ytLine = f.results.length + ' rezultate'; if (!results.length) results = f.results.map(function (r) { return { id: r.id, title: ytUi.clean(r.title), channel: ytUi.clean(r.channel), duration: r.duration }; }); }
+      else if (f.state === 'gata' && f.op === 'search') { ytPlayed = ytReq; ytLine = f.results.length + ' rezultate'; if (!results.length) { results = f.results.map(function (r) { return { id: r.id, title: ytUi.clean(r.title), channel: ytUi.clean(r.channel), duration: r.duration }; }); guessFirst(); } }
       else if (f.state === 'gata' && f.op === 'related') {
         // radio: the songs YouTube plays after this one, added after the queue (not those already in it or heard lately)
         if (ytPlayed !== ytReq) {
@@ -572,6 +572,14 @@ mgu.run({
       if (A.length < 2 || B.length < 2) return false;
       var inB = A.filter(function (w) { return B.indexOf(w) >= 0; }).length;
       return inB / Math.min(A.length, B.length) >= 0.6;
+    }
+    // the guess: the first search result is usually the one chosen, so it is downloaded while the list is read
+    // (the same way as the queue's next song); choosing it then plays it at once. Back without choosing: the
+    // queue's next song is asked for again.
+    function guessFirst() {
+      var g = results[0];
+      if (!g || (now && g.id === now.id)) return;
+      try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-prefetch.json'), JSON.stringify({ t: Date.now(), id: g.id, keep: now ? now.id : '', drc: settingsYT.drc !== false })); audio.log('descarc pe ghicite: ' + g.title); } catch (e) { /* */ }
     }
     function writePrefetch() {
       var nx = queue.length > 1 ? queue[(qi + 1) % queue.length] : null;
@@ -1235,7 +1243,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.45.0', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.46.0', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');
