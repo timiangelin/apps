@@ -85,6 +85,13 @@ mgu.run({
           (mm.results || []).forEach(function (r) { live = live.concat(wrap(r.dev + ' (' + r.ch + ' canale, ' + r.rate + ' Hz): ' + (r.ok ? r.levels : 'EROARE ' + r.err), 105)); });
         }
       } catch (e) { /* */ }
+      // Waze in the cluster (Cockpit+ / Cluster Themes use robertnisipeanu's waze-on-cluster): its own status file,
+      // read only, so a map that stopped showing can be told apart (idle, off, error, frozen, ...)
+      try {
+        var wz = JSON.parse(fs.readFileSync('/run/waze-on-cluster/status.json', 'utf8')), wst = fs.statSync('/run/waze-on-cluster/status.json');
+        live.push('## WAZE IN BORD (Cartes au combine)  ·  ' + (wz.state || '?') + (wz.target ? '  ·  pe ' + wz.target : '') + (wz.hosted ? '  ·  gazduit' : '') + '  ·  scris acum ' + Math.round((Date.now() - wst.mtimeMs) / 1000) + ' s');
+        live = live.concat(wrap(JSON.stringify(wz).slice(0, 600), 105));
+      } catch (e) { live.push('## WAZE IN BORD  ·  ' + (e.code === 'ENOENT' ? 'serviciul nu ruleaza (nu exista /run/waze-on-cluster/status.json)' : e.message)); }
       live.push('lumini exterioare: ' + (settingsYT.exterior ? 'DA' : 'NU') + (lamps ? '   ·   ' + (lamps.kindName || 'negasite') + (lamps.running ? '   ·   ruleaza' : '') + (lamps.note ? '   ·   ' + lamps.note : '') : '') + '   ·   parcat in P: ' + (parkedOk ? 'da' : 'nu'));
       live.push('## SUNET (pentru egalizator)');
       try {
@@ -1251,7 +1258,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.46.2', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.46.3', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');
