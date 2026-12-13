@@ -1271,7 +1271,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.47.1', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.47.2', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');

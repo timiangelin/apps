@@ -176,39 +176,26 @@ function create(ctx, log) {
  * the most counted hue's average, made full and bright for the LEDs. A grey cover: a warm white.
  */
 function coverColour(buf, w, h) {
-  // the cover's own colour, as the eye takes it: the strongest hue by area and saturation. Darker areas count too
-  // (a navy background is part of the picture), skin tones count less (faces are on most covers and would turn
-  // every song orange), and the hue is kept as it is: only made full and bright for the LEDs.
-  var BINS = 24, wsum = new Array(BINS).fill(0), rs = new Array(BINS).fill(0), gs = new Array(BINS).fill(0), bs = new Array(BINS).fill(0), ss = new Array(BINS).fill(0);
-  for (var y = 0; y < h; y += 3) {
-    for (var x = 0; x < w; x += 3) {
+  // the picture as a whole, as the eye takes it at a glance ("the landscape"): the average of every pixel that is
+  // not black (letterbox bars), in linear light. A sunset is orange, a sea is blue, a dim room with faces is close
+  // to grey: then the car's white, slightly warm. The more colourful the picture, the more colourful the lights.
+  var lr = 0, lg = 0, lb = 0, n = 0;
+  for (var y = 0; y < h; y += 2) {
+    for (var x = 0; x < w; x += 2) {
       var o = (y * w + x) * 4, r = buf[o], g = buf[o + 1], b = buf[o + 2];
-      var mx = Math.max(r, g, b), mn = Math.min(r, g, b), v = mx / 255, s = mx ? (mx - mn) / mx : 0;
-      if (v < 0.15 || s < 0.25) continue;
-      var hh = hueOf([r, g, b]);
-      var bin = Math.floor(hh / (360 / BINS)) % BINS, wt = s * s * Math.min(1, v / 0.5);
-      if ((hh <= 45 || hh >= 350) && s < 0.7) wt *= 0.35;  // skin (and its red shadows)
-      wsum[bin] += wt; rs[bin] += r * wt; gs[bin] += g * wt; bs[bin] += b * wt; ss[bin] += s * wt;
+      if (Math.max(r, g, b) < 20) continue;
+      lr += LIN[r]; lg += LIN[g]; lb += LIN[b]; n++;
     }
   }
-  var tot = [], best = -1, bw = 0;
-  for (var i = 0; i < BINS; i++) {
-    // a hue with its neighbours: a colour spread over two bins still wins
-    tot[i] = wsum[i] + 0.5 * (wsum[(i + 1) % BINS] + wsum[(i + BINS - 1) % BINS]);
-    if (tot[i] > bw) { bw = tot[i]; best = i; }
-  }
-  if (best < 0 || wsum[best] < 2) return [254, 200, 150];
-  // a face: an orange hue of middling saturation (a red, amber or orange picture is more saturated than skin)
-  var skinBin = function (k) { var h = (k + 0.5) * 360 / BINS; return (h <= 50 || h >= 345) && wsum[k] > 0 && ss[k] / wsum[k] < 0.68; };
-  if (skinBin(best)) {
-    // the strongest is a face's orange: another real colour of the picture wins if it has some weight
-    var alt = -1, aw = 0;
-    for (i = 0; i < BINS; i++) { var hc = (i + 0.5) * 360 / BINS; if (hc > 60 && hc < 340 && tot[i] > aw) { aw = tot[i]; alt = i; } }
-    if (alt >= 0 && aw >= 0.25 * bw && wsum[alt] >= 2) best = alt;
-    else return [254, 200, 150];          // only faces on a dark or grey picture: a warm white, not red
-  }
-  return ledColour(hueOf([rs[best] / wsum[best], gs[best] / wsum[best], bs[best] / wsum[best]]));
+  if (n < 50) return WARM_WHITE.slice();
+  var m = [lr / n, lg / n, lb / n].map(function (v) { return 255 * Math.pow(v, 1 / 2.2); });
+  var mx = Math.max(m[0], m[1], m[2]), mn = Math.min(m[0], m[1], m[2]), sat = mx ? (mx - mn) / mx : 0;
+  if (sat < 0.25) return WARM_WHITE.slice();
+  var amt = Math.max(0.45, Math.min(1, (sat - 0.15) * 2.2)), full = ledColour(hueOf(m));
+  return full.map(function (v, i) { return Math.round(WARM_WHITE[i] * (1 - amt) + v * amt); });
 }
+var WARM_WHITE = [254, 235, 215];
+var LIN = []; for (var li = 0; li < 256; li++) LIN[li] = Math.pow(li / 255, 2.2);
 /** A hue (degrees) as a full, bright LED colour: the hue kept (amber stays amber, not red). */
 function ledColour(hh) {
   if (hh < 0) return [254, 200, 150];
