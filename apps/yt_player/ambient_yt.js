@@ -179,7 +179,7 @@ function coverColour(buf, w, h) {
   // the cover's own colour, as the eye takes it: the strongest hue by area and saturation. Darker areas count too
   // (a navy background is part of the picture), skin tones count less (faces are on most covers and would turn
   // every song orange), and the hue is kept as it is: only made full and bright for the LEDs.
-  var BINS = 24, wsum = new Array(BINS).fill(0), rs = new Array(BINS).fill(0), gs = new Array(BINS).fill(0), bs = new Array(BINS).fill(0);
+  var BINS = 24, wsum = new Array(BINS).fill(0), rs = new Array(BINS).fill(0), gs = new Array(BINS).fill(0), bs = new Array(BINS).fill(0), ss = new Array(BINS).fill(0);
   for (var y = 0; y < h; y += 3) {
     for (var x = 0; x < w; x += 3) {
       var o = (y * w + x) * 4, r = buf[o], g = buf[o + 1], b = buf[o + 2];
@@ -187,24 +187,36 @@ function coverColour(buf, w, h) {
       if (v < 0.15 || s < 0.25) continue;
       var hh = hueOf([r, g, b]);
       var bin = Math.floor(hh / (360 / BINS)) % BINS, wt = s * s * Math.min(1, v / 0.5);
-      if (hh >= 8 && hh <= 45 && s < 0.7) wt *= 0.35;      // skin
-      wsum[bin] += wt; rs[bin] += r * wt; gs[bin] += g * wt; bs[bin] += b * wt;
+      if ((hh <= 45 || hh >= 350) && s < 0.7) wt *= 0.35;  // skin (and its red shadows)
+      wsum[bin] += wt; rs[bin] += r * wt; gs[bin] += g * wt; bs[bin] += b * wt; ss[bin] += s * wt;
     }
   }
-  var best = -1, bw = 0;
+  var tot = [], best = -1, bw = 0;
   for (var i = 0; i < BINS; i++) {
     // a hue with its neighbours: a colour spread over two bins still wins
-    var t = wsum[i] + 0.5 * (wsum[(i + 1) % BINS] + wsum[(i + BINS - 1) % BINS]);
-    if (t > bw) { bw = t; best = i; }
+    tot[i] = wsum[i] + 0.5 * (wsum[(i + 1) % BINS] + wsum[(i + BINS - 1) % BINS]);
+    if (tot[i] > bw) { bw = tot[i]; best = i; }
   }
   if (best < 0 || wsum[best] < 2) return [254, 200, 150];
+  // a face: an orange hue of middling saturation (a red, amber or orange picture is more saturated than skin)
+  var skinBin = function (k) { var h = (k + 0.5) * 360 / BINS; return (h <= 50 || h >= 345) && wsum[k] > 0 && ss[k] / wsum[k] < 0.68; };
+  if (skinBin(best)) {
+    // the strongest is a face's orange: another real colour of the picture wins if it has some weight
+    var alt = -1, aw = 0;
+    for (i = 0; i < BINS; i++) { var hc = (i + 0.5) * 360 / BINS; if (hc > 60 && hc < 340 && tot[i] > aw) { aw = tot[i]; alt = i; } }
+    if (alt >= 0 && aw >= 0.25 * bw && wsum[alt] >= 2) best = alt;
+    else return [254, 200, 150];          // only faces on a dark or grey picture: a warm white, not red
+  }
   return ledColour(hueOf([rs[best] / wsum[best], gs[best] / wsum[best], bs[best] / wsum[best]]));
 }
 /** A hue (degrees) as a full, bright LED colour: the hue kept (amber stays amber, not red). */
 function ledColour(hh) {
   if (hh < 0) return [254, 200, 150];
   var k = function (n) { var q = (n + hh / 60) % 6; return Math.round(254 * (1 - Math.max(0, Math.min(1, q, 4 - q)))); };
-  return [k(5), k(3), k(1)];
+  var c = [k(5), k(3), k(1)];
+  // the car's LEDs make an orange look red: lift green for the warm hues (amber stays amber)
+  if (hh > 10 && hh < 70) c[1] = Math.round(254 * Math.pow(c[1] / 254, 0.6));
+  return c;
 }
 
 /** The cover's second colour, for the loud parts of the beat effect: the strongest hue at least 60 degrees from the
