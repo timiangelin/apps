@@ -26,7 +26,7 @@ rec.setVideo(VIDEO_ID, VIDEO_PATH);
 // the YouTube picture: RideTube's ytdec writes it here (ytp-player 0.9+ runs it)
 var YT_VIDEO_ID = 2;
 // the song's picture (YouTube's thumbnail, 320x180 RGBA from ytp-player 0.14.0+)
-var THUMB_ID = 3, THUMB_W = 320, THUMB_H = 180;
+var THUMB_ID = 3, THUMB_W = 320, THUMB_H = 180, scanAskAt = 0;
 // the signature, bottom right of the now-playing screen: handwriting (Allura, SIL OFL) drawn beforehand on the screen's
 // own gradient (signature.js, opaque: the car's software path draws images opaque)
 var SIG_ID = 11, SIG = { x: 1240, y: 462, w: 350, h: 56 }, sigReady = false;
@@ -85,6 +85,19 @@ mgu.run({
           (mm.results || []).forEach(function (r) { live = live.concat(wrap(r.dev + ' (' + r.ch + ' canale, ' + r.rate + ' Hz): ' + (r.ok ? r.levels : 'EROARE ' + r.err), 105)); });
         }
       } catch (e) { /* */ }
+      // what is installed (ytp-player 0.29.0+ reads it as root: MainApp's registry, /var/opt): asked while the
+      // Diagnostic is open, at most once a minute
+      try {
+        if (Date.now() - scanAskAt > 60000) { scanAskAt = Date.now(); fs.writeFileSync(path.join(ctx.dataDir, 'yt-scan.json'), JSON.stringify({ t: scanAskAt })); }
+        var sst = playerStatus(), sc = sst && sst.scan;
+        if (!sc || !sc.t) live.push('## CE AI INSTALAT  ·  scanez... (YT Player video 0.29.0+)');
+        else {
+          live.push('## CE AI INSTALAT  ·  ' + sc.apps.length + ' aplicatii, ' + sc.tools.length + ' unelte  ·  scanat acum ' + Math.round((Date.now() - sc.t) / 1000) + ' s' + (sc.err ? '  ·  ' + sc.err : ''));
+          live = live.concat(wrap('aplicatii: ' + sc.apps.map(function (a) { return a.id + ' ' + (a.version || '?') + (a.state ? ' (' + a.state + ')' : ''); }).join('  |  '), 105));
+          live = live.concat(wrap('unelte (pornite = procese care ruleaza): ' + sc.tools.map(function (t) { return t.name + ' ' + (t.version || '') + (t.running ? ' [pornita x' + t.running + ']' : ' [oprita]'); }).join('  |  '), 105));
+          if (sc.custom) live = live.concat(wrap('aplicatii proprii (custom_apps.json): ' + sc.custom, 105));
+        }
+      } catch (e) { live.push('## CE AI INSTALAT  ·  ' + e.message); }
       // Waze in the cluster (Cockpit+ / Cluster Themes use robertnisipeanu's waze-on-cluster): its own status file,
       // read only, so a map that stopped showing can be told apart (idle, off, error, frozen, ...)
       try {
@@ -1258,7 +1271,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.46.3', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.47.0', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');

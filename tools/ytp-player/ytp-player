@@ -1401,8 +1401,60 @@ setInterval(function () {
   });
 }, 1000);
 
+// ---- the scan of what is installed (MEDIA YOUTUBE's Diagnostic asks: yt-scan.json { t }): read only. Apps from
+// MainApp's registry (oap_12201/data/apps/*.json), tools from /var/opt/<name> (version from current -> versions/<v>,
+// or a version / component.json file) and whether a process of theirs runs (its folder in a command line).
+var scan = { t: 0, apps: [], tools: [], err: '' }, scanLast = 0;
+function scanRead(f) { try { return fs.readFileSync(f, 'utf8'); } catch (e) { return ''; } }
+function scanNow() {
+  var out = { t: Date.now(), apps: [], tools: [], err: '' };
+  var cmds = [];
+  try { fs.readdirSync('/proc').forEach(function (p) { if (/^\d+$/.test(p)) { var c = scanRead('/proc/' + p + '/cmdline').replace(/\0/g, ' ').trim(); if (c) cmds.push(c); } }); } catch (e) { /* */ }
+  var reg = '/var/opt/public/oap/oap_12201/data/apps';
+  try {
+    fs.readdirSync(reg).forEach(function (f) {
+      if (!/\.json$/.test(f)) return;
+      var j = null; try { j = JSON.parse(scanRead(reg + '/' + f)); } catch (e) { return; }
+      if (!j) return;
+      var pick = function (k) { var v = j[k]; return v === undefined || v === null || typeof v === 'object' ? '' : String(v); };
+      out.apps.push({ id: f.replace(/\.json$/, ''), version: pick('version') || pick('appVersion'), state: pick('state') || pick('status') || pick('appState'), source: pick('source') || pick('installSource') });
+    });
+  } catch (e) { out.err += 'aplicatii: ' + e.message + ' '; }
+  try {
+    var custom = JSON.parse(scanRead('/var/opt/public/oap/oap_12201/data/custom_apps.json') || 'null');
+    if (custom) out.custom = JSON.stringify(custom).slice(0, 1500);
+  } catch (e) { /* */ }
+  var skip = /^(public|lost\+found|tmp|log|cache)$/;
+  try {
+    fs.readdirSync('/var/opt').forEach(function (n) {
+      if (skip.test(n)) return;
+      var d = '/var/opt/' + n, st; try { st = fs.statSync(d); } catch (e) { return; }
+      if (!st.isDirectory()) return;
+      var v = '';
+      try { var cur = fs.readlinkSync(d + '/current'); v = cur.split('/').filter(Boolean).pop(); } catch (e) { /* */ }
+      if (!v) { var vf = scanRead(d + '/version').trim() || scanRead(d + '/VERSION').trim(); if (vf && vf.length < 40) v = vf; }
+      if (!v) { try { var cj = JSON.parse(scanRead(d + '/component.json') || scanRead(d + '/current/component.json') || 'null'); if (cj && cj.version) v = String(cj.version); } catch (e) { /* */ } }
+      var run = cmds.filter(function (c) { return c.indexOf(d + '/') >= 0; }).length;
+      out.tools.push({ name: n, version: v, running: run });
+    });
+  } catch (e) { out.err += 'unelte: ' + e.message; }
+  out.apps.sort(function (a, b) { return a.id < b.id ? -1 : 1; });
+  out.tools.sort(function (a, b) { return a.name < b.name ? -1 : 1; });
+  scan = out;
+}
 setInterval(function () {
-  status({ version: '0.28.0', mic: { state: mic.state, at: mic.at, t: mic.t, info: mic.info, results: mic.results, file: mic.file, best: mic.best }, uncaught: uncaught, ytdlp: { ver: tools && tools.ytdlpVer, file: tools && tools.ytdlp, state: upd.state, latest: upd.latest, note: upd.note, checked: upd.checked }, saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  var base = '/var/opt/public/oap', dirs;
+  try { dirs = fs.readdirSync(base); } catch (e) { return; }
+  dirs.forEach(function (d) {
+    var r = null; try { r = JSON.parse(fs.readFileSync(base + '/' + d + '/data/yt-scan.json', 'utf8')); } catch (e) { return; }
+    if (!r || !r.t || r.t <= scanLast || Date.now() - r.t > 60000) return;
+    scanLast = r.t;
+    try { scanNow(); } catch (e) { scan = { t: Date.now(), apps: [], tools: [], err: e.message }; }
+  });
+}, 1000);
+
+setInterval(function () {
+  status({ version: '0.29.0', scan: scan, mic: { state: mic.state, at: mic.at, t: mic.t, info: mic.info, results: mic.results, file: mic.file, best: mic.best }, uncaught: uncaught, ytdlp: { ver: tools && tools.ytdlpVer, file: tools && tools.ytdlp, state: upd.state, latest: upd.latest, note: upd.note, checked: upd.checked }, saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 var uncaught = '';
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); uncaught = new Date().toTimeString().slice(0, 8) + ' ' + String(e && e.stack || e).split('\n').slice(0, 3).join(' | ').slice(0, 300); });
