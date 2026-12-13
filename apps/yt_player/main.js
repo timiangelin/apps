@@ -310,6 +310,7 @@ mgu.run({
       else if (view === 'phone') { view = 'player'; viewAt = Date.now(); }
       else if (view === 'lib') { viewAt = Date.now(); tapLib(x, y); }
       else if (view === 'eq') { viewAt = Date.now(); tapEq(x, y); }
+      else if (view === 'player' && !VIDEO_ON && settingsYT.ambient && now && x >= 60 && x <= 540 && y >= 60 && y <= 330) { viewAt = Date.now(); lightNext(); }
       else if (view === 'player' && !VIDEO_ON && x >= LIB_BTN.x && x <= LIB_BTN.x + LIB_BTN.w && y >= LIB_BTN.y && y <= LIB_BTN.y + LIB_BTN.h) {
         view = 'lib'; libS.tab = 'queue'; libS.sy = queueScroll(); libS.del = false; viewAt = Date.now();
       }
@@ -790,6 +791,20 @@ mgu.run({
       if (!ambOffSince) ambOffSince = Date.now();
       if (Date.now() - ambOffSince > 8000) amb.release();
     }
+    // the lights' colour chosen by hand for a song (tap on the cover): its place in the cover's palette, kept per song
+    var lightToast = 0;
+    function lightPick(id) { var m = settingsYT.lights || {}; return +m[id] || 0; }
+    function lightNext() {
+      if (!now || !coverRgb || coverRgb.id !== now.id || !coverRgb.pal) return;
+      var pal = coverRgb.pal, pk = (coverRgb.pick + 1) % pal.length;
+      coverRgb.pick = pk; coverRgb.rgb = pal[pk];
+      var m = settingsYT.lights || {}; if (pk) m[now.id] = pk; else delete m[now.id];
+      var ks = Object.keys(m); if (ks.length > 300) delete m[ks[0]];
+      settingsYT.lights = m; saveSettings();
+      if (!pal[pk]) amb.release();
+      lightToast = Date.now();
+      audio.log('lumini: culoarea ' + (pk + 1) + '/' + pal.length + ' ' + (pal[pk] ? pal[pk].join(',') : 'masina'));
+    }
     function loadThumb() {
       var id = now && now.id;
       if (!id || id === thumbFor || Date.now() - thumbTry < 1000) return;
@@ -798,7 +813,7 @@ mgu.run({
         var b = fs.readFileSync('/run/ytp-media/thumb/' + id + '.rgba');
         if (b.length === THUMB_W * THUMB_H * 4) {
           rec.setImage(THUMB_ID, THUMB_W, THUMB_H, b); thumbFor = id;
-          try { var c1 = ambientYt.coverColour(b, THUMB_W, THUMB_H); coverRgb = { id: id, rgb: c1, rgb2: ambientYt.secondColour(b, THUMB_W, THUMB_H, c1) }; } catch (e) { coverRgb = null; }
+          try { var pal = ambientYt.coverPalette(b, THUMB_W, THUMB_H), pk = lightPick(id) % pal.length; coverRgb = { id: id, pal: pal, pick: pk, rgb: pal[pk] }; } catch (e) { coverRgb = null; }
         }
       } catch (e) { /* not yet */ }
     }
@@ -849,7 +864,7 @@ mgu.run({
       ['drc', 'Volum egal intre piese (volumul stabil YouTube)'],
       ['resume', 'Reluare automata a ultimei piese la pornirea masinii'],
       ['searchRadio', 'Din cautare: dupa piesa aleasa, radio (nu alte versiuni ale ei)'],
-      ['ambient', 'Luminile ambientale in culoarea copertei piesei'],
+      ['ambient', 'Lumini ambientale dupa coperta (atinge coperta: alta culoare)'],
       ['exterior', 'Spectacol lumini exterioare (doar parcat, in P)'],
       ['eq', 'Egalizator: joase, inalte, balans, fader'],
       ['mic', 'Test microfon: inregistreaza 4 s si ti le reda (pentru mesaje vocale)'],
@@ -1030,6 +1045,12 @@ mgu.run({
       // the picture, left
       var px = 60, py = 60, pw = 480, ph = 270;
       if (now && thumbFor === now.id) c.image(THUMB_ID, px, py, pw, ph);
+      if (lightToast && Date.now() - lightToast < 2500 && coverRgb && coverRgb.pal) {
+        var lc = coverRgb.rgb, lbl = 'Lumini: ' + (lc ? 'culoarea ' + (coverRgb.pick + 1) + ' din ' + (coverRgb.pal.length - 1) : 'culoarea masinii');
+        c.roundRect(px + 20, py + ph - 62, pw - 40, 46, 23, '#000000b8');
+        c.roundRect(px + 34, py + ph - 53, 28, 28, 14, lc ? '#' + lc.map(function (v) { return ('0' + v.toString(16)).slice(-2); }).join('') : '#ffffff');
+        c.text(lbl, px + 76, py + ph - 30, 24, '#ffffff', { literal: true });
+      }
       else {
         c.roundRect(px, py, pw, ph, 18, '#2a2f45');
         c.text('YT', px + pw / 2, py + ph / 2 + 30, 96, '#e62117', { literal: true, align: 'center' });
@@ -1271,7 +1292,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.47.2', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.48.0', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');

@@ -176,23 +176,64 @@ function create(ctx, log) {
  * the most counted hue's average, made full and bright for the LEDs. A grey cover: a warm white.
  */
 function coverColour(buf, w, h) {
-  // the picture as a whole, as the eye takes it at a glance ("the landscape"): the average of every pixel that is
-  // not black (letterbox bars), in linear light. A sunset is orange, a sea is blue, a dim room with faces is close
-  // to grey: then the car's white, slightly warm. The more colourful the picture, the more colourful the lights.
-  var lr = 0, lg = 0, lb = 0, n = 0;
+  // the colour that fills the picture: a hue histogram weighted by area (and saturation), with the landscape's
+  // colours (green fields and hills, blue sky and sea) counting a half more, faces and their reddish shadows a third.
+  // A picture with too little colour (a dim stage, grey streets) gives null: the lights stay the car's own colour.
+  var BINS = 24, wsum = new Array(BINS).fill(0), rs = new Array(BINS).fill(0), gs = new Array(BINS).fill(0), bs = new Array(BINS).fill(0);
+  var all = 0, coloured = 0;
   for (var y = 0; y < h; y += 2) {
     for (var x = 0; x < w; x += 2) {
       var o = (y * w + x) * 4, r = buf[o], g = buf[o + 1], b = buf[o + 2];
-      if (Math.max(r, g, b) < 20) continue;
-      lr += LIN[r]; lg += LIN[g]; lb += LIN[b]; n++;
+      var mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+      if (mx < 20) continue;                                     // black bars
+      all++;
+      var v = mx / 255, s = (mx - mn) / mx;
+      if (v < 0.2 || s < 0.3) continue;
+      var hh = hueOf([r, g, b]), wt = s * Math.min(1, v / 0.6);
+      if ((hh <= 45 || hh >= 345) && s < 0.7) wt *= 0.33;         // skin
+      else if (hh >= 70 && hh <= 260) wt *= 1.5;                  // fields, hills, sky, sea
+      coloured += wt;
+      var bin = Math.floor(hh / (360 / BINS)) % BINS;
+      wsum[bin] += wt; rs[bin] += r * wt; gs[bin] += g * wt; bs[bin] += b * wt;
     }
   }
-  if (n < 50) return WARM_WHITE.slice();
-  var m = [lr / n, lg / n, lb / n].map(function (v) { return 255 * Math.pow(v, 1 / 2.2); });
-  var mx = Math.max(m[0], m[1], m[2]), mn = Math.min(m[0], m[1], m[2]), sat = mx ? (mx - mn) / mx : 0;
-  if (sat < 0.25) return WARM_WHITE.slice();
-  var amt = Math.max(0.45, Math.min(1, (sat - 0.15) * 2.2)), full = ledColour(hueOf(m));
-  return full.map(function (v, i) { return Math.round(WARM_WHITE[i] * (1 - amt) + v * amt); });
+  if (!all || coloured / all < 0.12) return null;
+  var best = -1, bw = 0;
+  for (var i = 0; i < BINS; i++) {
+    var t = wsum[i] + 0.5 * (wsum[(i + 1) % BINS] + wsum[(i + BINS - 1) % BINS]);
+    if (t > bw) { bw = t; best = i; }
+  }
+  if (best < 0 || wsum[best] < 1) return null;
+  return ledColour(hueOf([rs[best] / wsum[best], gs[best] / wsum[best], bs[best] / wsum[best]]));
+}
+/** The picture's colours to choose from (tap on the cover): the automatic one first, then the other hues that fill
+ *  a real part of it (at least 4 % of the strongest, 30 degrees apart), at most 4; null = the car's colour. */
+function coverPalette(buf, w, h) {
+  var BINS = 24, wsum = new Array(BINS).fill(0), rs = new Array(BINS).fill(0), gs = new Array(BINS).fill(0), bs = new Array(BINS).fill(0);
+  for (var y = 0; y < h; y += 2) {
+    for (var x = 0; x < w; x += 2) {
+      var o = (y * w + x) * 4, r = buf[o], g = buf[o + 1], b = buf[o + 2];
+      var mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+      if (mx < 51) continue;
+      var s = (mx - mn) / mx;
+      if (s < 0.25) continue;
+      var bin = Math.floor(hueOf([r, g, b]) / (360 / BINS)) % BINS, wt = s * Math.min(1, mx / 153);
+      wsum[bin] += wt; rs[bin] += r * wt; gs[bin] += g * wt; bs[bin] += b * wt;
+    }
+  }
+  var tot = wsum.map(function (v, i) { return v + 0.5 * (wsum[(i + 1) % BINS] + wsum[(i + BINS - 1) % BINS]); });
+  var order = tot.map(function (v, i) { return i; }).sort(function (a, b) { return tot[b] - tot[a]; });
+  var out = [], used = [], first = coverColour(buf, w, h);
+  if (first) { out.push(first); used.push(Math.floor(hueOf(first) / 15) % BINS); }
+  for (var k = 0; k < order.length && out.length < 4; k++) {
+    var i = order[k];
+    if (!wsum[i] || tot[i] < 0.04 * tot[order[0]]) break;
+    if (used.some(function (u) { var d = Math.abs(u - i); return Math.min(d, BINS - d) < 2; })) continue;
+    used.push(i);
+    out.push(ledColour(hueOf([rs[i] / wsum[i], gs[i] / wsum[i], bs[i] / wsum[i]])));
+  }
+  out.push(null);
+  return out;
 }
 var WARM_WHITE = [254, 235, 215];
 var LIN = []; for (var li = 0; li < 256; li++) LIN[li] = Math.pow(li / 255, 2.2);
@@ -237,4 +278,4 @@ function coverColourExcept(buf, w, h, first) {
   return cc.map(function (v) { var n = (v - n2) / Math.max(1, m2 - n2); return Math.round(254 * Math.pow(n, 1.4)); });
 }
 
-module.exports = { create: create, coverColour: coverColour, secondColour: secondColour };
+module.exports = { coverPalette: coverPalette, create: create, coverColour: coverColour, secondColour: secondColour };
