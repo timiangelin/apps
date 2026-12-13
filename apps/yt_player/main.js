@@ -864,7 +864,7 @@ mgu.run({
       ['drc', 'Volum egal intre piese (volumul stabil YouTube)'],
       ['resume', 'Reluare automata a ultimei piese la pornirea masinii'],
       ['searchRadio', 'Din cautare: dupa piesa aleasa, radio (nu alte versiuni ale ei)'],
-      ['ambient', 'Lumini ambientale dupa coperta (atinge coperta: alta culoare)'],
+      ['ambient', 'Lumini ambientale dupa coperta (peisajul are prioritate)'],
       ['exterior', 'Spectacol lumini exterioare (doar parcat, in P)'],
       ['eq', 'Egalizator: joase, inalte, balans, fader'],
       ['mic', 'Test microfon: inregistreaza 4 s si ti le reda (pentru mesaje vocale)'],
@@ -1292,7 +1292,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.48.0', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.48.1', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');

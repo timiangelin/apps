@@ -176,6 +176,31 @@ function create(ctx, log) {
  * the most counted hue's average, made full and bright for the LEDs. A grey cover: a warm white.
  */
 function coverColour(buf, w, h) {
+  var land = landscapeGreen(buf, w, h);
+  if (land) return land;
+  return dominantColour(buf, w, h);
+}
+/** The landscape first: green fields, hills and woods are muted colours (low saturation, in shade), so they are
+ *  counted leniently; when they cover at least 5 % of the picture, the lights take their green. */
+function landscapeGreen(buf, w, h) {
+  var all = 0, n = 0, rs = 0, gs = 0, bs = 0;
+  for (var y = 0; y < h; y += 2) {
+    for (var x = 0; x < w; x += 2) {
+      var o = (y * w + x) * 4, r = buf[o], g = buf[o + 1], b = buf[o + 2];
+      var mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+      if (mx < 20) continue;
+      all++;
+      if (mx < 40 || (mx - mn) / mx < 0.15) continue;
+      var hh = hueOf([r, g, b]);
+      if (hh < 70 || hh >= 165) continue;
+      n++; rs += r; gs += g; bs += b;
+    }
+  }
+  if (!all || n / all < 0.05) return null;
+  var hh2 = hueOf([rs / n, gs / n, bs / n]);
+  return ledColour(Math.max(115, Math.min(150, hh2)));   // a clear green on the LEDs, never yellowish
+}
+function dominantColour(buf, w, h) {
   // the colour that fills the picture: a hue histogram weighted by area (and saturation), with the landscape's
   // colours (green fields and hills, blue sky and sea) counting a half more, faces and their reddish shadows a third.
   // A picture with too little colour (a dim stage, grey streets) gives null: the lights stay the car's own colour.
