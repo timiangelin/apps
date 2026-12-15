@@ -1045,15 +1045,15 @@ mgu.run({
       // the picture, left
       var px = 60, py = 60, pw = 480, ph = 270;
       if (now && thumbFor === now.id) c.image(THUMB_ID, px, py, pw, ph);
+      else {
+        c.roundRect(px, py, pw, ph, 18, '#2a2f45');
+        c.text('YT', px + pw / 2, py + ph / 2 + 30, 96, '#e62117', { literal: true, align: 'center' });
+      }
       if (lightToast && Date.now() - lightToast < 2500 && coverRgb && coverRgb.pal) {
         var lc = coverRgb.rgb, lbl = 'Lumini: ' + (lc ? 'culoarea ' + (coverRgb.pick + 1) + ' din ' + (coverRgb.pal.length - 1) : 'culoarea masinii');
         c.roundRect(px + 20, py + ph - 62, pw - 40, 46, 23, '#000000b8');
         c.roundRect(px + 34, py + ph - 53, 28, 28, 14, lc ? '#' + lc.map(function (v) { return ('0' + v.toString(16)).slice(-2); }).join('') : '#ffffff');
         c.text(lbl, px + 76, py + ph - 30, 24, '#ffffff', { literal: true });
-      }
-      else {
-        c.roundRect(px, py, pw, ph, 18, '#2a2f45');
-        c.text('YT', px + pw / 2, py + ph / 2 + 30, 96, '#e62117', { literal: true, align: 'center' });
       }
       // title and channel
       var tx = 600, tw = 940;
@@ -1292,7 +1292,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.48.1', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.48.2', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');
