@@ -61,7 +61,7 @@ mgu.run({
     var car = null, parked = null;
     try {
       parked = parkedMod.watch(ctx, ctx.log);
-      car = new Car(ctx, ['speed', 'gear', 'condition']);
+      car = new Car(ctx, ['speed', 'gear']);
     } catch (e) {
       ctx.log.error('init failed: ' + (e && e.stack || e));
     }
@@ -106,7 +106,6 @@ mgu.run({
         live = live.concat(wrap(JSON.stringify(wz).slice(0, 600), 105));
       } catch (e) { live.push('## WAZE IN BORD  ·  ' + (e.code === 'ENOENT' ? 'serviciul nu ruleaza (nu exista /run/waze-on-cluster/status.json)' : e.message)); }
       live.push('lumini exterioare: ' + (settingsYT.exterior ? 'DA' : 'NU') + (lamps ? '   ·   ' + (lamps.kindName || 'negasite') + (lamps.running ? '   ·   ruleaza' : '') + (lamps.note ? '   ·   ' + lamps.note : '') : '') + '   ·   parcat in P: ' + (parkedOk ? 'da' : 'nu'));
-      try { live = live.concat(handText()); } catch (e) { live.push('telefon: ' + e.message); }
       live.push('## SUNET (pentru egalizator)');
       try {
         var vi = vol && vol.info();
@@ -235,7 +234,7 @@ mgu.run({
     var stopAt = 0, lastRecover = 0;
     var results = [], queue = [], qi = -1, now = null, endedAt = 0, wasPlaying = false, playStart = 0, playedMs = 0, lastTick = 0, viewAt = 0;
     // settings kept in the app's data folder: fast = quick start (the first seconds, the rest while it plays)
-    var settingsYT = { fast: false, radio: true, drc: true, resume: true, searchRadio: true, ambient: false, exterior: false, show: 0, handoff: true };
+    var settingsYT = { fast: false, radio: true, drc: true, resume: true, searchRadio: true, ambient: false, exterior: false, show: 0 };
     try { settingsYT = Object.assign(settingsYT, JSON.parse(fs.readFileSync(path.join(ctx.dataDir, 'yt-settings.json'), 'utf8'))); } catch (e) { /* defaults */ }
     function saveSettings() { try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-settings.json'), JSON.stringify(settingsYT)); } catch (e) { /* */ } }
     // favourites and the songs played lately (written only when they change: the car's flash)
@@ -792,74 +791,6 @@ mgu.run({
       if (!ambOffSince) ambOffSince = Date.now();
       if (Date.now() - ambOffSince > 8000) amb.release();
     }
-    // ---- the song follows you to the phone (YT Player video 0.30.0+): when the engine stops while our music plays, the
-    // song and the next ones already in the car go to the phone's page (MEDIA YOUTUBE remote, ntfy.sh, 3 h); back in
-    // the car, the phone's song and second are taken over and the phone is told to stop
-    var hand = { cond: undefined, offAt: 0, t: 0, played: false, lastPos: 0, askAt: 0, asks: 0, startAt: Date.now(), msg: '' };
-    var handSaved = 0;
-    try { handSaved = +JSON.parse(fs.readFileSync(path.join(ctx.dataDir, 'yt-hand.json'), 'utf8')).t || 0; } catch (e) { /* none */ }
-    function handWrite(o) {
-      o.at = Date.now();
-      try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-handoff.json'), JSON.stringify(o)); } catch (e) { audio.log('telefon: ' + e.message); }
-    }
-    function handGive(playing) {
-      if (!now || qi < 0) return;
-      var items = [now].concat(queue.slice(qi + 1, qi + 4)).map(function (x) { return { id: x.id, title: x.title, channel: x.channel, dur: +x.duration || 0 }; });
-      var pos = Math.round((audio.position() || 0) / 1000);
-      hand.lastPos = pos;
-      handWrite({ t: hand.t, pos: pos, playing: !!playing, items: items });
-      handSaved = hand.t;
-      try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-hand.json'), JSON.stringify({ t: hand.t })); } catch (e) { /* */ }
-      audio.log('telefon: trimit ' + items.length + ' piese, de la ' + pos + ' s' + (playing ? '' : ' (muzica oprita)'));
-    }
-    function handTick(d) {
-      var cond = d && d.condition, t = Date.now();
-      var playing = /STATE_PLAY/.test(audio.state()) && !audio.isMuted() && audio.ownsAudio();
-      // the engine stopped (drive-ready -> ending / ignition / living; never start-stop at a light) while our song plays: it goes to the phone
-      if (hand.cond === 10 && (cond === 12 || cond <= 7) && settingsYT.handoff !== false && playing && now) {
-        hand.offAt = t; hand.t = t; hand.played = true; handGive(true);
-        hand.msg = 'motor oprit: piesa pleaca pe telefon';
-      }
-      if (cond !== undefined) hand.cond = cond;
-      // then the music stops (door opened): the last second
-      if (hand.offAt && t - hand.offAt < 10 * 60000) {
-        if (hand.played && !playing) { hand.played = false; handGive(false); }
-        else if (playing && !hand.played) hand.played = true;
-      }
-      // back in the car: where the phone got to (asked a few times, the internet comes a while after the start)
-      if (settingsYT.handoff !== false && handSaved && !hand.offAt && hand.asks < 5) {
-        var waits = [20000, 60000, 120000, 240000, 480000];
-        if (t - hand.startAt > waits[hand.asks]) { hand.asks++; hand.askAt = t; handWrite({ back: true }); }
-      }
-      var st = hand.askAt && playerStatus(), hb = st && st.hand;
-      if (hb && hb.backAt > hand.askAt && hb.back !== undefined) {
-        hand.askAt = 0;
-        var b = hb.back;
-        if (b && b.hand === handSaved && b.t > handSaved) handTake(b);
-        else if (hb.backAt) hand.asks = 9;     // answered: nothing from the phone
-      }
-    }
-    function handTake(b) {
-      handSaved = 0; hand.asks = 9;
-      try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-hand.json'), JSON.stringify({ t: 0 })); } catch (e) { /* */ }
-      var i = -1;
-      for (var k = 0; k < queue.length; k++) if (queue[k].id === b.id) { i = k; break; }
-      if (i < 0) { audio.log('telefon: piesa de pe telefon nu e in lista'); return; }
-      var pos = b.pos + (b.playing ? (Date.now() - b.t) / 1000 : 0), dur = +queue[i].duration || 0;
-      if (dur && pos > dur - 3) { if (i + 1 < queue.length) { i++; pos = 0; } else pos = 0; }
-      audio.log('telefon: preiau ' + queue[i].title + ' de la ' + Math.round(pos) + ' s');
-      hand.msg = 'preluat de pe telefon';
-      var v0 = view; resume = { id: queue[i].id, pos: Math.round(pos * 1000) }; qi = i; now = queue[i]; playIndex(i); view = v0;
-      handWrite({ takeback: true });
-    }
-    function handText() {
-      var st = playerStatus(), h = st && st.hand;
-      var out = ['## PIESA PE TELEFON  ·  ' + (settingsYT.handoff === false ? 'oprit din setari' : 'pornit') + '  ·  motor: ' + (hand.cond === 10 ? 'pornit' : hand.cond === undefined ? '?' : 'oprit (' + hand.cond + ')') + (hand.msg ? '  ·  ' + hand.msg : '')];
-      if (!h) { out.push('YT Player video nu raspunde (trebuie 0.30.0)'); return out; }
-      out.push('pagina: telecomanda „De oriunde” (TELEFON)  ·  notificari: in aplicatia ntfy, aboneaza-te la ' + (h.topic || '?'));
-      out.push('stare: ' + (h.state || '-') + '  ·  piese pe telefon: ' + (h.songs || 0) + (h.back ? '  ·  telefonul era la ' + h.back.pos + ' s in ' + h.back.id : '') + (h.backErr ? '  ·  ' + h.backErr : ''));
-      return out.concat(h.log || []);
-    }
     // the lights' colour chosen by hand for a song (tap on the cover): its place in the cover's palette, kept per song
     var lightToast = 0;
     function lightPick(id) { var m = settingsYT.lights || {}; return +m[id] || 0; }
@@ -920,7 +851,7 @@ mgu.run({
     var libS = { tab: 'fav', sy: 0, max: 0, del: false };   // sy: how far the list is scrolled (px)
     var LIB_TABS = [['queue', 'URMEAZA'], ['fav', 'FAVORITE'], ['recent', 'RECENTE'], ['saved', 'SALVATE'], ['set', 'SETARI']];
     var TAB_W = 255, TAB_STEP = 265;
-    var LIB_ROWS = 5, LIB_Y0 = 90, LIB_RH = 70, LIB_VIEW = 350, SET_RH = 40, SET_STEP = 42;
+    var LIB_ROWS = 5, LIB_Y0 = 90, LIB_RH = 70, LIB_VIEW = 350, SET_RH = 42, SET_STEP = 47;
     function libList() {
       if (libS.tab === 'queue') return queue;
       if (libS.tab === 'fav') return lib.fav;
@@ -936,7 +867,6 @@ mgu.run({
       ['ambient', 'Lumini ambientale dupa culoarea dominanta a copertei'],
       ['exterior', 'Spectacol lumini exterioare (doar parcat, in P)'],
       ['eq', 'Egalizator: joase, inalte, balans, fader'],
-      ['handoff', 'Piesa continua pe telefon cand opresti motorul (si inapoi in masina)'],
       ['mic', 'Test microfon: inregistreaza 4 s si ti le reda (pentru mesaje vocale)'],
       ['diag', 'Diagnostic (pentru depanare: ce face playerul, descarcarea, sunetul)']
     ];
@@ -981,31 +911,31 @@ mgu.run({
           c.roundRect(40, y, 1520, SET_RH, 14, '#ffffff12');
           if (r[0] === 'mic') {
             var ms = micText(), talk = /vorbeste/i.test(ms);
-            c.text(ms ? fit(c, 'Microfon: ' + ms, 1250, 24) : r[1], 70, y + 29, 24, talk ? '#ffd23f' : '#ffffff', { literal: true });
-            c.roundRect(1350, y + 4, 190, 33, 16, talk ? '#e1001a' : '#e67e22');
-            c.text(talk ? 'VORBESTE!' : 'PORNESTE', 1445, y + 29, 23, '#ffffff', { literal: true, align: 'center' });
+            c.text(ms ? fit(c, 'Microfon: ' + ms, 1250, 24) : r[1], 70, y + 32, 24, talk ? '#ffd23f' : '#ffffff', { literal: true });
+            c.roundRect(1350, y + 5, 190, 36, 18, talk ? '#e1001a' : '#e67e22');
+            c.text(talk ? 'VORBESTE!' : 'PORNESTE', 1445, y + 32, 23, '#ffffff', { literal: true, align: 'center' });
             return;
           }
           if (r[0] === 'exterior' && setVal('exterior')) {
             var run = !!(lamps && lamps.running);
-            c.text(fit(c, showText() || r[1], 780, 24), 70, y + 29, 24, run ? '#ffd23f' : '#ffffff', { literal: true });
-            c.roundRect(870, y + 4, 280, 33, 16, '#2e86de');
-            c.text(fit(c, '< ' + SHOWS[showIdx()].ro + ' >', 260, 22), 1010, y + 29, 22, '#ffffff', { literal: true, align: 'center' });
-            c.roundRect(1170, y + 4, 200, 33, 16, run ? '#e1001a' : '#e67e22');
-            c.text(run ? 'OPRESTE' : 'PORNESTE', 1270, y + 29, 23, '#ffffff', { literal: true, align: 'center' });
-            c.roundRect(1390, y + 4, 150, 33, 16, '#1f8b4c');
-            c.text('DA', 1465, y + 29, 24, '#ffffff', { literal: true, align: 'center' });
+            c.text(fit(c, showText() || r[1], 780, 24), 70, y + 32, 24, run ? '#ffd23f' : '#ffffff', { literal: true });
+            c.roundRect(870, y + 5, 280, 36, 18, '#2e86de');
+            c.text(fit(c, '< ' + SHOWS[showIdx()].ro + ' >', 260, 22), 1010, y + 32, 22, '#ffffff', { literal: true, align: 'center' });
+            c.roundRect(1170, y + 5, 200, 36, 18, run ? '#e1001a' : '#e67e22');
+            c.text(run ? 'OPRESTE' : 'PORNESTE', 1270, y + 32, 23, '#ffffff', { literal: true, align: 'center' });
+            c.roundRect(1390, y + 5, 150, 36, 18, '#1f8b4c');
+            c.text('DA', 1465, y + 32, 24, '#ffffff', { literal: true, align: 'center' });
             return;
           }
-          c.text(r[1], 70, y + 29, 24, '#ffffff', { literal: true });
+          c.text(r[1], 70, y + 32, 24, '#ffffff', { literal: true });
           if (r[0] === 'diag' || r[0] === 'eq') {
-            c.roundRect(1350, y + 4, 190, 33, 16, r[0] === 'eq' ? '#8e44ad' : '#2e86de');
-            c.text('DESCHIDE', 1445, y + 29, 23, '#ffffff', { literal: true, align: 'center' });
+            c.roundRect(1350, y + 5, 190, 36, 18, r[0] === 'eq' ? '#8e44ad' : '#2e86de');
+            c.text('DESCHIDE', 1445, y + 32, 23, '#ffffff', { literal: true, align: 'center' });
             return;
           }
           var v = setVal(r[0]);
-          c.roundRect(1390, y + 4, 150, 33, 16, v ? '#1f8b4c' : '#5a5f75');
-          c.text(v ? 'DA' : 'NU', 1465, y + 29, 24, '#ffffff', { literal: true, align: 'center' });
+          c.roundRect(1390, y + 5, 150, 36, 18, v ? '#1f8b4c' : '#5a5f75');
+          c.text(v ? 'DA' : 'NU', 1465, y + 32, 24, '#ffffff', { literal: true, align: 'center' });
         });
         return;
       }
@@ -1288,7 +1218,6 @@ mgu.run({
         ytLast = Date.now(); if (ytReq) ytWatch(pst); autoNext();
         try { loadThumb(); ambientTick(); } catch (e) { /* lights: never stop the player */ }
         try { micTick(); } catch (e) { audio.log('test microfon: ' + e.message); }
-        try { handTick(d); } catch (e) { audio.log('telefon: ' + e.message); }
         if (VIDEO_ON) {   // (the car's flash: written only while the video is on)
           var vid = now && playingId && now.id === playingId;
           fs.writeFileSync(path.join(ctx.dataDir, 'yt-video.json'), JSON.stringify(vid ? {
@@ -1363,7 +1292,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.49.0', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.49.1', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');
