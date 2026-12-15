@@ -1453,8 +1453,192 @@ setInterval(function () {
   });
 }, 1000);
 
+// ---------------------------------------------------------------------------------------------------------------
+// The song follows you to the phone (MEDIA YOUTUBE 0.49.0+). When the engine stops the app writes
+// <data>/yt-handoff.json {t, pos, playing, items: [{id, title, channel, dur}]} (and again with the last second when
+// the music stops; {takeback: true} when the car plays again after the phone). A child under the app's uid (the one
+// mgu-uplink lets out) puts the songs already in the car (the one playing first; 15 MB each, 60 MB in all) on ntfy.sh
+// as attachments (kept 3 h) in the topic <base>h and, after each, a list of them there: the phone's page
+// (RELAY_PAGE#<base>) plays them. A notification goes to <base>n (seen by the ntfy app, if the phone subscribed).
+// The page writes the second the phone reached to <base>p: read at start, it is status.hand.back for the app.
+function handChildMain() {
+  var https = require('https'), dns = require('dns'), fs = require('fs');
+  var cfg = null, buf = '', job = null, busy = false, again = false, told = {};
+  function out(o) { process.stdout.write(JSON.stringify(o) + '\n'); }
+  function leaseDns() {
+    try { return (JSON.parse(fs.readFileSync('/run/mgu-uplink/lease.json', 'utf8')).dns || []).filter(function (x) { return /^\d+\.\d+\.\d+\.\d+$/.test(x); }); }
+    catch (e) { return []; }
+  }
+  function lookup(host, opts, cb) {
+    if (typeof opts === 'function') { cb = opts; opts = {}; }
+    var r = new dns.Resolver(), s = leaseDns();
+    if (s.length) r.setServers(s);
+    r.resolve4(host, function (e, a) {
+      if (e || !a || !a.length) return dns.lookup(host, opts, cb);
+      if (opts && opts.all) return cb(null, a.map(function (x) { return { address: x, family: 4 }; }));
+      cb(null, a[0], 4);
+    });
+  }
+  function req(method, path, headers, body, cb) {
+    var done = false, fin = function (e, d) { if (!done) { done = true; cb(e, d); } };
+    // a test gives its own server: {"server": "http://127.0.0.1:port"}
+    var u = cfg.server ? require('url').parse(cfg.server) : null, mod = u ? require('http') : https;
+    var r = mod.request({ host: u ? u.hostname : 'ntfy.sh', port: u ? u.port : 443, path: path, method: method, headers: headers, lookup: u ? undefined : lookup, timeout: 90000 }, function (res) {
+      var d = ''; res.setEncoding('utf8');
+      res.on('data', function (x) { d += x; if (d.length > 400000) res.destroy(); });
+      res.on('end', function () { fin(res.statusCode >= 300 ? new Error('HTTP ' + res.statusCode + ' ' + d.slice(0, 100)) : null, d); });
+      res.on('error', fin);
+    });
+    r.on('timeout', function () { r.destroy(new Error('timeout')); });
+    r.on('error', fin);
+    if (body && body.pipe) { body.on('error', function (e) { r.destroy(e); }); body.pipe(r); } else r.end(body || '');
+  }
+  function mmss(s) { s = Math.max(0, Math.round(s || 0)); return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2); }
+  function ascii(s) { return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7e]/g, '').slice(0, 120); }
+  function list(cb) {
+    var urls = cfg.urls, it = job.items;
+    var have = it.filter(function (x) { return urls[x.id]; }).map(function (x) { return { id: x.id, title: x.title, channel: x.channel, dur: x.dur, url: urls[x.id].url, exp: urls[x.id].exp }; });
+    var rest = it.filter(function (x) { return !urls[x.id]; }).map(function (x) { return { id: x.id, title: x.title, channel: x.channel, dur: x.dur }; });
+    var body = JSON.stringify({ handoff: 1, t: job.t, at: Date.now(), pos: job.pos, playing: !!job.playing, first: it[0] && it[0].id, items: have, rest: rest });
+    req('POST', '/' + cfg.base + 'h', { 'Content-Type': 'text/plain; charset=utf-8' }, body, function (e) {
+      out({ log: e ? 'lista: ' + e.message : 'lista pe telefon: ' + have.length + ' piese' });
+      if (cb) cb(!e && have.length);
+    });
+  }
+  function notify() {
+    if (told[job.t]) return;
+    told[job.t] = 1;
+    var it = job.items[0];
+    req('POST', '/' + cfg.base + 'n', { 'Title': 'Continua pe telefon', 'Click': cfg.page + '#' + cfg.base, 'Tags': 'headphones', 'Content-Type': 'text/plain; charset=utf-8' },
+      (it.title || '') + (it.channel ? ' - ' + it.channel : '') + '  ·  de la ' + mmss(job.pos), function (e) { out({ log: e ? 'notificare: ' + e.message : 'notificare trimisa' }); });
+  }
+  function upload() {
+    if (busy) { again = true; return; }
+    busy = true; again = false;
+    var items = job.items.slice(), i = 0, total = 0, sent = 0, myT = job.t;
+    function next() {
+      if (job.t !== myT) { busy = false; return upload(); }
+      if (i >= items.length) {
+        busy = false;
+        out({ state: sent || items.some(function (x) { return cfg.urls[x.id]; }) ? 'gata' : 'nimic de trimis (piesa nu e in masina)', urls: cfg.urls });
+        if (again) upload();
+        return;
+      }
+      var it = items[i++], u = cfg.urls[it.id];
+      if (u && u.exp > Date.now() / 1000 + 900) { if (i === 1) list(function (ok) { if (ok) notify(); next(); }); else next(); return; }
+      var size = 0; try { size = fs.statSync(it.file).size; } catch (e) { return next(); }
+      if (size > 15 * 1024 * 1024 || total + size > 60 * 1024 * 1024) { out({ log: it.id + ': prea mare (' + Math.round(size / 1048576) + ' MB)' }); return next(); }
+      total += size;
+      out({ state: 'trimit piesa ' + i + ' din ' + items.length + ' (' + Math.round(size / 1048576 * 10) / 10 + ' MB)' });
+      req('PUT', '/' + cfg.base + 'h', { 'Filename': it.id + '.m4a', 'Content-Type': 'audio/mp4', 'Content-Length': size }, fs.createReadStream(it.file), function (e, d) {
+        if (e) { out({ log: it.id + ': ' + e.message }); return next(); }
+        var m = null; try { m = JSON.parse(d); } catch (x) { /* */ }
+        if (!m || !m.attachment || !m.attachment.url) { out({ log: it.id + ': ntfy.sh nu a dat adresa' }); return next(); }
+        cfg.urls[it.id] = { url: m.attachment.url, exp: m.attachment.expires || Math.floor(Date.now() / 1000) + 3 * 3600 };
+        sent++;
+        out({ urls: cfg.urls });
+        list(function (ok) { if (ok && i === 1) notify(); next(); });
+      });
+    }
+    next();
+  }
+  function back() {
+    req('GET', '/' + cfg.base + 'p/json?poll=1&since=12h', {}, '', function (e, d) {
+      if (e) { out({ backErr: e.message }); return; }
+      var last = null;
+      String(d || '').split('\n').forEach(function (l) {
+        var m = null; try { m = JSON.parse(l); } catch (x) { return; }
+        if (!m || m.event !== 'message' || typeof m.message !== 'string') return;
+        var o = null; try { o = JSON.parse(m.message); } catch (x) { return; }
+        if (o && /^[A-Za-z0-9_-]{11}$/.test(o.id || '') && +o.t > 0) last = { id: o.id, pos: +o.pos || 0, t: +o.t, playing: !!o.playing, hand: +o.hand || 0 };
+      });
+      out({ back: last || 0 });
+    });
+  }
+  function takeback(t) {
+    req('POST', '/' + cfg.base + 'h', { 'Content-Type': 'text/plain; charset=utf-8' }, JSON.stringify({ takeback: 1, at: t || Date.now() }), function (e) { out({ log: e ? 'preluare: ' + e.message : 'telefonul a fost oprit (masina a preluat)' }); });
+  }
+  process.stdin.on('data', function (d) {
+    buf += d;
+    var i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      var l = buf.slice(0, i); buf = buf.slice(i + 1);
+      var m = null; try { m = JSON.parse(l); } catch (e) { continue; }
+      if (!cfg) { cfg = m; cfg.urls = cfg.urls || {}; continue; }
+      if (m.back) back();
+      else if (m.takeback) takeback(m.t);
+      else if (m.job) {
+        var same = job && m.job.items[0] && job.items[0] && m.job.items[0].id === job.items[0].id && m.job.t === job.t;
+        job = m.job;
+        if (same && !busy) list();          // the last second only
+        else if (!same) upload();
+      }
+    }
+  });
+  process.stdin.on('end', function () { setTimeout(function () { process.exit(0); }, busy ? 120000 : 0); });
+}
+var hand = { state: '', at: 0, log: [], back: null, backAt: 0, backErr: '', urls: {}, topic: '' }, hChild = null, hLast = 0, hUid = -1, hGid = -1;
+function handLog(s) { hand.log = hand.log.concat(new Date().toTimeString().slice(0, 8) + ' ' + String(s).slice(0, 160)).slice(-8); }
+function handFile(id, uid, gid) {
+  // the downloads are the app's own files; a song saved in the car (root's) is copied next to them first
+  if (!/^[A-Za-z0-9_-]{11}$/.test(id || '')) return null;
+  var f = DL + '/' + id + '.m4a';
+  try { if (fs.statSync(f).size > 10000) return f; } catch (e) { /* */ }
+  if (savedFile(id) && copySaved(id, uid, gid)) return f;
+  return null;
+}
+function handSpawn(uid, gid) {
+  if (hChild && hUid === uid) return hChild;
+  if (hChild) { try { hChild.kill('SIGKILL'); } catch (e) { /* */ } hChild = null; }
+  var node = (tools && tools.node) || process.execPath, keys = remoteKeys(false);
+  try { fs.writeFileSync('/run/ytp-player/hand.js', '(' + handChildMain.toString() + ')();\n', { mode: 420 }); } catch (e) { hand.state = 'hand.js: ' + e.message; return null; }
+  var c;
+  try { c = cp.spawn(node, ['/run/ytp-player/hand.js'], { uid: uid, gid: gid, cwd: '/', env: {}, stdio: ['pipe', 'pipe', 'pipe'] }); }
+  catch (e) { hand.state = 'spawn: ' + e.message; return null; }
+  hChild = c; hUid = uid; hGid = gid; hand.topic = keys.base + 'n';
+  c.stdin.on('error', function () { /* */ });
+  c.stdin.write(JSON.stringify({ base: keys.base, page: RELAY_PAGE, urls: hand.urls }) + '\n');
+  var b = '';
+  c.stdout.on('data', function (x) {
+    b += x; var i;
+    while ((i = b.indexOf('\n')) >= 0) {
+      var l = b.slice(0, i); b = b.slice(i + 1);
+      var m = null; try { m = JSON.parse(l); } catch (e) { continue; }
+      if (m.state) { hand.state = String(m.state).slice(0, 120); hand.at = Date.now(); }
+      if (m.urls) hand.urls = m.urls;
+      if (m.log) handLog(m.log);
+      if (m.back !== undefined) { hand.back = m.back || null; hand.backAt = Date.now(); hand.backErr = ''; }
+      if (m.backErr) { hand.backErr = String(m.backErr).slice(0, 100); }
+    }
+  });
+  c.stderr.on('data', function (x) { handLog('eroare: ' + String(x).trim().split('\n').pop()); });
+  c.on('exit', function () { if (hChild === c) hChild = null; });
+  return c;
+}
+function handSend(o, uid, gid) { var c = handSpawn(uid, gid); if (c) { try { c.stdin.write(JSON.stringify(o) + '\n'); } catch (e) { /* */ } } }
+var hStart = Date.now();
 setInterval(function () {
-  status({ version: '0.29.0', scan: scan, mic: { state: mic.state, at: mic.at, t: mic.t, info: mic.info, results: mic.results, file: mic.file, best: mic.best }, uncaught: uncaught, ytdlp: { ver: tools && tools.ytdlpVer, file: tools && tools.ytdlp, state: upd.state, latest: upd.latest, note: upd.note, checked: upd.checked }, saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  var base = '/var/opt/public/oap', dirs;
+  try { dirs = fs.readdirSync(base); } catch (e) { return; }
+  dirs.forEach(function (d) {
+    var f = base + '/' + d + '/data/yt-handoff.json', r = null, st;
+    try { r = JSON.parse(fs.readFileSync(f, 'utf8')); st = fs.statSync(f); } catch (e) { return; }
+    if (!r || !(r.at > hLast)) return;
+    hLast = r.at;
+    if (r.takeback) { handSend({ takeback: 1, t: r.at }, st.uid, st.gid); return; }
+    if (r.back) { handSend({ back: 1 }, st.uid, st.gid); return; }
+    if (!Array.isArray(r.items) || !r.items.length) return;
+    var items = r.items.slice(0, 6).map(function (x) {
+      return { id: String(x.id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 11), title: String(x.title || '').slice(0, 200), channel: String(x.channel || '').slice(0, 100), dur: +x.dur || 0, file: handFile(x.id, st.uid, st.gid) };
+    }).filter(function (x) { return x.id.length === 11; });
+    if (!items.length) return;
+    handLog('cerere: ' + items.length + ' piese, de la ' + Math.round(+r.pos || 0) + ' s' + (r.playing ? '' : ' (oprita)'));
+    handSend({ job: { t: +r.t || r.at, pos: Math.max(0, +r.pos || 0), playing: !!r.playing, items: items } }, st.uid, st.gid);
+  });
+}, 1000);
+
+setInterval(function () {
+  status({ version: '0.30.0', hand: { state: hand.state, at: hand.at, log: hand.log, back: hand.back, backAt: hand.backAt, backErr: hand.backErr, topic: hand.topic, songs: Object.keys(hand.urls).length }, scan: scan, mic: { state: mic.state, at: mic.at, t: mic.t, info: mic.info, results: mic.results, file: mic.file, best: mic.best }, uncaught: uncaught, ytdlp: { ver: tools && tools.ytdlpVer, file: tools && tools.ytdlp, state: upd.state, latest: upd.latest, note: upd.note, checked: upd.checked }, saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 var uncaught = '';
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); uncaught = new Date().toTimeString().slice(0, 8) + ' ' + String(e && e.stack || e).split('\n').slice(0, 3).join(' | ').slice(0, 300); });
