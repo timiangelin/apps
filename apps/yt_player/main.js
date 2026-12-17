@@ -488,7 +488,7 @@ mgu.run({
         if (libS.tab === 'set') {
           SETTINGS_ROWS.forEach(function (r, i) {
             var y = LIB_Y0 + i * SET_STEP;
-            if (r[0] === 'exterior' && setVal('exterior')) { T('shm', 870, y + 5, 280, 36, 18); T('shp', 1170, y + 5, 200, 36, 18); T('set' + i, 1390, y + 5, 150, 36, 18); }
+            if (r[0] === 'exterior' && setVal('exterior')) { T('shm', 870, y + 4, 280, 33, 16); T('shp', 1170, y + 4, 200, 33, 16); T('set' + i, 1390, y + 4, 150, 33, 16); }
             else T('set' + i, 40, y, 1520, SET_RH, 14);
           });
           return;
@@ -851,7 +851,7 @@ mgu.run({
     var libS = { tab: 'fav', sy: 0, max: 0, del: false };   // sy: how far the list is scrolled (px)
     var LIB_TABS = [['queue', 'URMEAZA'], ['fav', 'FAVORITE'], ['recent', 'RECENTE'], ['saved', 'SALVATE'], ['set', 'SETARI']];
     var TAB_W = 255, TAB_STEP = 265;
-    var LIB_ROWS = 5, LIB_Y0 = 90, LIB_RH = 70, LIB_VIEW = 350, SET_RH = 42, SET_STEP = 47;
+    var LIB_ROWS = 5, LIB_Y0 = 90, LIB_RH = 70, LIB_VIEW = 350, SET_RH = 40, SET_STEP = 42;
     function libList() {
       if (libS.tab === 'queue') return queue;
       if (libS.tab === 'fav') return lib.fav;
@@ -867,6 +867,7 @@ mgu.run({
       ['ambient', 'Lumini ambientale dupa culoarea dominanta a copertei'],
       ['exterior', 'Spectacol lumini exterioare (doar parcat, in P)'],
       ['eq', 'Egalizator: joase, inalte, balans, fader'],
+      ['waze', 'Waze in bord mai fluid (imagine putin mai moale; dupa repornirea masinii)'],
       ['mic', 'Test microfon: inregistreaza 4 s si ti le reda (pentru mesaje vocale)'],
       ['diag', 'Diagnostic (pentru depanare: ce face playerul, descarcarea, sunetul)']
     ];
@@ -911,31 +912,39 @@ mgu.run({
           c.roundRect(40, y, 1520, SET_RH, 14, '#ffffff12');
           if (r[0] === 'mic') {
             var ms = micText(), talk = /vorbeste/i.test(ms);
-            c.text(ms ? fit(c, 'Microfon: ' + ms, 1250, 24) : r[1], 70, y + 32, 24, talk ? '#ffd23f' : '#ffffff', { literal: true });
-            c.roundRect(1350, y + 5, 190, 36, 18, talk ? '#e1001a' : '#e67e22');
-            c.text(talk ? 'VORBESTE!' : 'PORNESTE', 1445, y + 32, 23, '#ffffff', { literal: true, align: 'center' });
+            c.text(ms ? fit(c, 'Microfon: ' + ms, 1250, 24) : r[1], 70, y + 29, 24, talk ? '#ffd23f' : '#ffffff', { literal: true });
+            c.roundRect(1350, y + 4, 190, 33, 16, talk ? '#e1001a' : '#e67e22');
+            c.text(talk ? 'VORBESTE!' : 'PORNESTE', 1445, y + 29, 23, '#ffffff', { literal: true, align: 'center' });
             return;
           }
           if (r[0] === 'exterior' && setVal('exterior')) {
             var run = !!(lamps && lamps.running);
-            c.text(fit(c, showText() || r[1], 780, 24), 70, y + 32, 24, run ? '#ffd23f' : '#ffffff', { literal: true });
-            c.roundRect(870, y + 5, 280, 36, 18, '#2e86de');
-            c.text(fit(c, '< ' + SHOWS[showIdx()].ro + ' >', 260, 22), 1010, y + 32, 22, '#ffffff', { literal: true, align: 'center' });
-            c.roundRect(1170, y + 5, 200, 36, 18, run ? '#e1001a' : '#e67e22');
-            c.text(run ? 'OPRESTE' : 'PORNESTE', 1270, y + 32, 23, '#ffffff', { literal: true, align: 'center' });
-            c.roundRect(1390, y + 5, 150, 36, 18, '#1f8b4c');
-            c.text('DA', 1465, y + 32, 24, '#ffffff', { literal: true, align: 'center' });
+            c.text(fit(c, showText() || r[1], 780, 24), 70, y + 29, 24, run ? '#ffd23f' : '#ffffff', { literal: true });
+            c.roundRect(870, y + 4, 280, 33, 16, '#2e86de');
+            c.text(fit(c, '< ' + SHOWS[showIdx()].ro + ' >', 260, 22), 1010, y + 29, 22, '#ffffff', { literal: true, align: 'center' });
+            c.roundRect(1170, y + 4, 200, 33, 16, run ? '#e1001a' : '#e67e22');
+            c.text(run ? 'OPRESTE' : 'PORNESTE', 1270, y + 29, 23, '#ffffff', { literal: true, align: 'center' });
+            c.roundRect(1390, y + 4, 150, 33, 16, '#1f8b4c');
+            c.text('DA', 1465, y + 29, 24, '#ffffff', { literal: true, align: 'center' });
             return;
           }
-          c.text(r[1], 70, y + 32, 24, '#ffffff', { literal: true });
+          if (r[0] === 'waze') {
+            var wz = (playerStatus() || {}).waze;
+            c.text(fit(c, wz && wz.note ? 'Waze in bord: ' + wz.note : r[1], 1290, 24), 70, y + 29, 24, '#ffffff', { literal: true });
+            var wOn = !!(wz && wz.fluid), wOk = !!(wz && wz.supported);
+            c.roundRect(1390, y + 4, 150, 33, 16, !wOk ? '#3a3f55' : wOn ? '#1f8b4c' : '#5a5f75');
+            c.text(!wz ? '...' : !wOk ? 'N/A' : wOn ? 'DA' : 'NU', 1465, y + 29, 24, '#ffffff', { literal: true, align: 'center' });
+            return;
+          }
+          c.text(r[1], 70, y + 29, 24, '#ffffff', { literal: true });
           if (r[0] === 'diag' || r[0] === 'eq') {
-            c.roundRect(1350, y + 5, 190, 36, 18, r[0] === 'eq' ? '#8e44ad' : '#2e86de');
-            c.text('DESCHIDE', 1445, y + 32, 23, '#ffffff', { literal: true, align: 'center' });
+            c.roundRect(1350, y + 4, 190, 33, 16, r[0] === 'eq' ? '#8e44ad' : '#2e86de');
+            c.text('DESCHIDE', 1445, y + 29, 23, '#ffffff', { literal: true, align: 'center' });
             return;
           }
           var v = setVal(r[0]);
-          c.roundRect(1390, y + 5, 150, 36, 18, v ? '#1f8b4c' : '#5a5f75');
-          c.text(v ? 'DA' : 'NU', 1465, y + 32, 24, '#ffffff', { literal: true, align: 'center' });
+          c.roundRect(1390, y + 4, 150, 33, 16, v ? '#1f8b4c' : '#5a5f75');
+          c.text(v ? 'DA' : 'NU', 1465, y + 29, 24, '#ffffff', { literal: true, align: 'center' });
         });
         return;
       }
@@ -1001,6 +1010,14 @@ mgu.run({
           if (k === 'diag') { view = 'player'; page = 1; return; }
           if (k === 'eq') { view = 'eq'; eqFrom = 'lib'; eqBase(); return; }
           if (k === 'mic') { micStart(); return; }
+          if (k === 'waze') {
+            var wz2 = (playerStatus() || {}).waze;
+            if (wz2 && wz2.supported) {
+              try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-waze.json'), JSON.stringify({ fluid: !wz2.fluid, t: Date.now() })); } catch (e) { audio.log('waze: ' + e.message); }
+              audio.log('waze in bord fluid: ' + (!wz2.fluid ? 'DA' : 'NU'));
+            }
+            return;
+          }
           if (k === 'exterior' && setVal('exterior') && x < 1380) {
             if (x >= 870 && x <= 1150) { settingsYT.show = (showIdx() + 1) % SHOWS.length; saveSettings(); }
             else if (x >= 1170) showToggle();
@@ -1292,7 +1309,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.49.1', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.50.0', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');

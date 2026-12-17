@@ -1129,6 +1129,54 @@ function nowTick() {
 setInterval(nowTick, 1000);
 
 // ---------------------------------------------------------------------------------------------------------------
+// Waze in the cluster, smoother (asked from MEDIA YOUTUBE's settings: <data>/yt-waze.json {fluid, t}). The cluster
+// takes the map over one shared link with a small upload budget, so a moving map comes in jerks. waze-on-cluster
+// (robertn, GPL) has two opt-in keys in its features file: always_packed (changed parts sent as 4x4 colour blocks,
+// about a third of the bytes) and hosted_vpp_scale (a map hosted by Cockpit+'s FullView is cropped and scaled on
+// the GPU, not the CPU). We only switch those two lines, and only if the installed version knows them; they apply
+// at the next start of the head unit.
+var WOC_CONF = '/var/opt/waze-on-cluster/current/waze-on-cluster.conf';
+var woc = { supported: false, file: '', fluid: null, note: '' }, wocLast = 0, wocNote = '', wocNoteAt = 0, wocReadAt = 0;
+function wocInfo() {
+  var conf = '';
+  try { conf = fs.readFileSync(WOC_CONF, 'utf8'); } catch (e) { return { supported: false, note: 'waze-on-cluster nu e instalat (' + WOC_CONF + ')' }; }
+  var m = /^\s*features_file\s*=\s*(\S+)/m.exec(conf);
+  if (!m || !/always_packed/.test(conf)) return { supported: false, note: 'versiunea instalata de waze-on-cluster nu are setarile always_packed / hosted_vpp_scale' };
+  var file = m[1], cur = '';
+  try { cur = fs.readFileSync(file, 'utf8'); } catch (e) { /* none yet */ }
+  var on = /^\s*always_packed\s*=\s*1\s*$/m.test(cur) && /^\s*hosted_vpp_scale\s*=\s*1\s*$/m.test(cur);
+  return { supported: true, file: file, fluid: on, note: '' };
+}
+function wocSet(on) {
+  var i = wocInfo();
+  if (!i.supported) return i;
+  var cur = '';
+  try { cur = fs.readFileSync(i.file, 'utf8'); } catch (e) { /* none yet */ }
+  var keep = cur.split('\n').filter(function (l) { return l.trim() && !/^\s*(always_packed|hosted_vpp_scale)\s*=/.test(l); });
+  var out = keep.concat(['always_packed = ' + (on ? 1 : 0), 'hosted_vpp_scale = ' + (on ? 1 : 0)]).join('\n') + '\n';
+  try {
+    try { fs.mkdirSync(path.dirname(i.file), { recursive: true }); } catch (e) { /* exists */ }
+    fs.writeFileSync(i.file + '.tmp', out, { mode: 420 });
+    fs.renameSync(i.file + '.tmp', i.file);
+  } catch (e) { i.note = 'nu pot scrie ' + i.file + ': ' + e.message; return i; }
+  i.fluid = on; i.note = 'scris; se aplica la urmatoarea pornire a masinii';
+  return i;
+}
+setInterval(function () {
+  var base = '/var/opt/public/oap', dirs;
+  try { dirs = fs.readdirSync(base); } catch (e) { return; }
+  dirs.forEach(function (d) {
+    var r = null;
+    try { r = JSON.parse(fs.readFileSync(base + '/' + d + '/data/yt-waze.json', 'utf8')); } catch (e) { return; }
+    if (!r || !(r.t > wocLast)) return;
+    wocLast = r.t;
+    var w = wocSet(!!r.fluid); wocNote = w.note; wocNoteAt = Date.now(); wocReadAt = 0;
+  });
+  if (Date.now() - wocReadAt > 10000) { woc = wocInfo(); wocReadAt = Date.now(); }
+  if (wocNote && Date.now() - wocNoteAt < 600000 && woc.supported) woc.note = wocNote;
+}, 2000);
+
+// ---------------------------------------------------------------------------------------------------------------
 // Video (only while the app shows it, i.e. parked): RideTube's own tools on the unit do the work.
 //  ytfetch.py fetch <id> <dir>  -> <dir>/meta.json, video.h264, index.bin (+ audio), JSON events on stdout
 //  ytdec --dir <dir> --rect WxH  -> decodes (VA-API) into /dev/shm/mgu-video-ridetube, paced by "clock <ms>"
@@ -1512,7 +1560,7 @@ setInterval(function () {
 }, 1000);
 
 setInterval(function () {
-  status({ version: '0.31.0', scan: scan, mic: { state: mic.state, at: mic.at, t: mic.t, info: mic.info, results: mic.results, file: mic.file, best: mic.best }, uncaught: uncaught, ytdlp: { ver: tools && tools.ytdlpVer, file: tools && tools.ytdlp, state: upd.state, latest: upd.latest, note: upd.note, checked: upd.checked }, saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.32.0', waze: woc, scan: scan, mic: { state: mic.state, at: mic.at, t: mic.t, info: mic.info, results: mic.results, file: mic.file, best: mic.best }, uncaught: uncaught, ytdlp: { ver: tools && tools.ytdlpVer, file: tools && tools.ytdlp, state: upd.state, latest: upd.latest, note: upd.note, checked: upd.checked }, saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 var uncaught = '';
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); uncaught = new Date().toTimeString().slice(0, 8) + ' ' + String(e && e.stack || e).split('\n').slice(0, 3).join(' | ').slice(0, 300); });
