@@ -64,7 +64,7 @@ function create(ctx, log) {
   }
   var from = null, fadeK = 0;
   function step() {
-    if (busy || held || Date.now() < pauseUntil) return;
+    if (busy || held || yielded || Date.now() < pauseUntil) return;
     var job = null;
     if (releasing) job = { rgb: [0, 0, 0], on: false };
     // beat mode: the beat's frames (one bus, one light, or the whole car: bus 1 then bus 2 from the queue)
@@ -104,6 +104,9 @@ function create(ctx, log) {
     }, function (e) { busy = false; err = String(e && e.message || e); fails++; state = 'eroare'; if (fails >= 3) { pauseUntil = Date.now() + 20000; fails = 0; } });
   }
   var held = false;      // the exterior light show talks to the body controller meanwhile
+  // the turn signal or the hazards: Ambient config's glow (its setting) has the lights; once off it gives them back to
+  // the car's colour, so ours is written again a moment after (not at the next renewal, up to 40 s later)
+  var yielded = false, yieldTimer = null;
   var timer = setInterval(step, 30);
 
   return {
@@ -167,7 +170,13 @@ function create(ctx, log) {
       held = !!on;
       return new Promise(function (res) { var t0 = Date.now(); (function w() { if (!busy || Date.now() - t0 > 3000) res(); else setTimeout(w, 30); })(); });
     },
-    stop: function () { clearInterval(timer); }
+    yieldTo: function (on) {
+      clearTimeout(yieldTimer);
+      if (on) { yielded = true; return; }
+      if (!yielded) return;
+      yieldTimer = setTimeout(function () { yielded = false; shown = null; from = null; fadeK = FADE_STEPS; }, 1200);
+    },
+    stop: function () { clearInterval(timer); clearTimeout(yieldTimer); }
   };
 }
 

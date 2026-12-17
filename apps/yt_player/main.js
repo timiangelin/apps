@@ -695,6 +695,16 @@ mgu.run({
     var thumbFor = '', thumbTry = 0, coverRgb = null;
     // the interior lights in the cover's colour while our song plays (settings: off by default)
     var amb = ambientYt.create(ctx, ctx.log), ambOffSince = 0;
+    // the turn signals and hazards (any kind: the driver's, the driving assistant's, the hazards; lock flashes are none)
+    var TURN_NO = { 1: 1, 6: 1, 7: 1, 8: 1, 9: 1, 10: 1, 12: 1, 13: 1, 16: 1, 18: 1, 19: 1, 20: 1, 21: 1, 22: 1, 23: 1, 24: 1, 25: 1 };
+    function turnOn(v) {
+      var x = v && typeof v === 'object' ? v.activeFunctionIndicateDirection : v;
+      return typeof x === 'number' ? !!TURN_NO[x] : /BLINKEN/.test(String(x || ''));
+    }
+    try {
+      var tw = ctx.signals && ctx.signals.watch && ctx.signals.watch('de.bmw.body.Light', '1', { StatusFunctionsIndicators: function (v) { amb.yieldTo(turnOn(v)); } }, ctx.log);
+      if (tw && tw.catch) tw.catch(function (e) { ctx.log.warn('semnalizare: ' + (e && e.message || e)); });
+    } catch (e) { ctx.log.warn('semnalizare: ' + e.message); }
     // ---- microphone test (ytp-player 0.25.0+): it records 4 s from every microphone it finds, we play the loudest back
     var micReq = 0, micPlayed = 0, micHold = 0, micBack = null, micMsg = '';
     function micStart() {
@@ -1309,7 +1319,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.50.0', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.50.1', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');

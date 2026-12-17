@@ -2,7 +2,7 @@
   "id": "yt_player",
   "title": "MEDIA YOUTUBE",
   "description": "YouTube in masina: cautare cu tastatura pe ecran, redare prin playerul media BMW, urmatoarea piesa automat.",
-  "version": "0.50.0",
+  "version": "0.50.1",
   "requires": {
     "ytp-player": "0.32.0",
     "jap-ridetube-d": "0.3.0",
@@ -84,6 +84,10 @@
       "_broadcasts": [
         "sendTasuResponse"
       ]
+    },
+    "de.bmw.body.Light": {
+      "_optional": "the turn signals: Ambient config's glow has the lights, ours come back right after",
+      "StatusFunctionsIndicators": "s"
     }
   },
   "screens": [
