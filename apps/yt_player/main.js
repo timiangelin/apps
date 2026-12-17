@@ -76,7 +76,7 @@ mgu.run({
       // the live log first (newest at the top), the catalog / RideTube details after it
       var live = [];
       // first, for now: for an equalizer on every car: what the audio manager and the catalog offer
-      try { var ai = amb.info(); live.push('lumini ambientale: ' + (settingsYT.ambient ? 'DA' : 'NU') + '   ·   ' + ai.state + (ai.rgb ? '   ·   rgb ' + ai.rgb.join(',') : '') + '   ·   ' + ai.writes + ' scrieri, ' + ai.ms + ' ms una' + (ai.lin2 ? '' : '   ·   fara LIN 2') + '   ·   semnalizare: ' + (settingsYT.turnGlow ? (GLOW_RO[glowWhere()] || 'DA') + ', ' + ai.dash + ' linii de bord, ' + ai.lines + ' linii de usa' + (ai.glow ? ', clipeste ' + ai.glow : '') : 'NU (Ambient config)') + (ai.err ? '   ·   ' + ai.err : '')); } catch (e) { /* */ }
+      try { var ai = amb.info(); live.push('lumini ambientale: ' + (settingsYT.ambient ? 'DA' : 'NU') + '   ·   ' + ai.state + (ai.rgb ? '   ·   rgb ' + ai.rgb.join(',') : '') + '   ·   ' + ai.writes + ' scrieri, ' + ai.ms + ' ms una' + (ai.lin2 ? '' : '   ·   fara LIN 2') + '   ·   coperta pe: ' + (zoneNow() === 'doors' ? 'usi (' + ai.doors + ' lumini' + (ai.doors ? '' : ', lista necitita: toata masina') + ')' : 'toata masina') + (ai.err ? '   ·   ' + ai.err : '')); } catch (e) { /* */ }
       try {
         var mst = playerStatus(), mm = mst && mst.mic;
         if (mm && mm.at) {
@@ -719,12 +719,18 @@ mgu.run({
     }
     // the light list (which light is which door's line): read once from the body controller, kept in the settings
     if (Array.isArray(settingsYT.lightMap) && settingsYT.lightMap.length) amb.setMap(settingsYT.lightMap);
+    // our own turn-signal glow is gone again (0.53.0: not liked); Ambient config's is left the lights while on
+    if (settingsYT.turnGlow) { settingsYT.turnGlow = false; }
+    // the cover's colour: on the doors' lights only (the dashboard and the rest keep the car's own) or the whole car
+    function zoneNow() { return settingsYT.zone === 'all' ? 'all' : 'doors'; }
+    amb.zone(zoneNow() === 'doors' ? 'doors' : null);
     function readLightMap() {
       amb.readMap(function (m, e) {
-        if (m) { settingsYT.lightMap = m; saveSettings(); audio.log('lumini: ' + m.length + ' gasite'); }
+        if (m) { settingsYT.lightMap = m; saveSettings(); audio.log('lumini: ' + m.length + ' gasite'); if (zoneNow() === 'doors') { amb.zone(null); amb.zone('doors'); } }
         else audio.log('lumini: lista necitita' + (e ? ': ' + e : ''));
       });
     }
+    if (zoneNow() === 'doors' && !(Array.isArray(settingsYT.lightMap) && settingsYT.lightMap.length)) setTimeout(readLightMap, 8000);
     try {
       var tw = ctx.signals && ctx.signals.watch && ctx.signals.watch('de.bmw.body.Light', '1', { StatusFunctionsIndicators: function (v) { turnNow = turnSide(v); turnApply(); } }, ctx.log);
       if (tw && tw.catch) tw.catch(function (e) { ctx.log.warn('semnalizare: ' + (e && e.message || e)); });
@@ -898,7 +904,7 @@ mgu.run({
       ['drc', 'Volum egal intre piese (volumul stabil YouTube)'],
       ['resume', 'Reluare automata a ultimei piese la pornirea masinii'],
       ['searchRadio', 'Din cautare: dupa piesa aleasa, radio (nu alte versiuni ale ei)'],
-      ['ambient', 'Lumini ambientale dupa culoarea dominanta a copertei (semnalizare: bord / usi clipesc verde)'],
+      ['ambient', 'Lumini ambientale dupa culoarea dominanta a copertei (bordul ramane in culoarea masinii)'],
       ['exterior', 'Spectacol lumini exterioare (doar parcat, in P)'],
       ['eq', 'Egalizator: joase, inalte, balans, fader'],
       ['waze', 'Waze in bord mai fluid (imagine putin mai moale; dupa repornirea masinii)'],
@@ -953,9 +959,9 @@ mgu.run({
           }
           if (r[0] === 'ambient') {
             c.text(fit(c, r[1], 1050, 24), 70, y + 29, 24, '#ffffff', { literal: true });
-            var tg = glowWhere();
-            c.roundRect(1130, y + 4, 240, 33, 16, tg ? '#1f8b4c' : '#5a5f75');
-            c.text('SEMNALIZARE: ' + (tg ? GLOW_RO[tg] : 'NU'), 1250, y + 29, 20, '#ffffff', { literal: true, align: 'center' });
+            var zd = zoneNow() === 'doors';
+            c.roundRect(1130, y + 4, 240, 33, 16, zd ? '#2e86de' : '#5a5f75');
+            c.text(zd ? 'DOAR PE USI' : 'TOATA MASINA', 1250, y + 29, 21, '#ffffff', { literal: true, align: 'center' });
             var av = setVal('ambient');
             c.roundRect(1390, y + 4, 150, 33, 16, av ? '#1f8b4c' : '#5a5f75');
             c.text(av ? 'DA' : 'NU', 1465, y + 29, 24, '#ffffff', { literal: true, align: 'center' });
@@ -1063,10 +1069,10 @@ mgu.run({
             return;
           }
           if (k === 'ambient' && x >= 1130 && x < 1380) {
-            settingsYT.turnGlow = GLOW_ORDER[(GLOW_ORDER.indexOf(glowWhere()) + 1) % GLOW_ORDER.length]; saveSettings();
-            audio.log('semnalizare in lumini: ' + (settingsYT.turnGlow ? GLOW_RO[settingsYT.turnGlow] : 'NU'));
-            if (settingsYT.turnGlow && !(Array.isArray(settingsYT.lightMap) && settingsYT.lightMap.length)) readLightMap();
-            turnApply();
+            settingsYT.zone = zoneNow() === 'doors' ? 'all' : 'doors'; saveSettings();
+            audio.log('lumini coperta: ' + (settingsYT.zone === 'doors' ? 'doar pe usi' : 'toata masina'));
+            if (settingsYT.zone === 'doors' && !(Array.isArray(settingsYT.lightMap) && settingsYT.lightMap.length)) readLightMap();
+            amb.zone(settingsYT.zone === 'doors' ? 'doors' : null);
             return;
           }
           if (k === 'exterior' && setVal('exterior') && x < 1380) {
@@ -1360,7 +1366,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.52.1', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.53.0', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');

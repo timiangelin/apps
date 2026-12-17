@@ -84,7 +84,16 @@ function create(ctx, log) {
     else if (want && beatOn && !beatBoth && buses[1] && (!shown2 || shown2.join() !== want.join() || Date.now() - lastWrite2 > RENEW_MS)) job = { rgb: want, on: true, only: 1, still2: true };
     else if (want && (!beatOn || beatDoors)) {
       var changed = !shown || shown.join() !== want.join();
-      if (changed && from && fadeK < FADE_STEPS) {
+      var zl = zoneLights();
+      if (zl) {
+        // only some lights (the doors'): one write a light, no fade; the others keep the car's own colour
+        if (changed || zoneI > 0 || Date.now() - lastWrite > RENEW_MS) {
+          if (zoneFor !== want.join()) { zoneFor = want.join(); zoneI = 0; }
+          var zx = zl[zoneI % zl.length];
+          job = { rgb: want, on: true, only: zx.bus, nad: zx.nad, zone: zl.length };
+        }
+      }
+      else if (changed && from && fadeK < FADE_STEPS) {
         // a short fade from the colour before: one step a write (two writes, ~0.4 s)
         var t = (fadeK + 1) / FADE_STEPS;
         job = { rgb: from.map(function (v, i) { return v + (want[i] - v) * t; }), on: true, k: fadeK + 1 };
@@ -95,6 +104,13 @@ function create(ctx, log) {
     var target = want;
     write(job.rgb, job.on, job.bright, job.hold, job.only, job.nad).then(function (okN) {
       busy = false;
+      if (job.zone) {
+        if (okN > 0) {
+          fails = 0;
+          if (++zoneI >= job.zone) { zoneI = 0; shown = want ? want.slice() : null; from = null; lastWrite = Date.now(); state = 'aprins (usi)'; err = ''; }
+        } else { fails++; state = 'nu raspunde'; if (fails >= 3) { pauseUntil = Date.now() + 20000; fails = 0; } }
+        return;
+      }
       if (job.glow || job.glowAll) {
         if (glow) { if (job.glowAll || ++glow.i >= glow.lights.length) { glow.i = 0; glow.on = !glow.on; } }
         shown = null; from = null; fadeK = FADE_STEPS;
@@ -126,7 +142,16 @@ function create(ctx, log) {
   // its second strip (a G26 has two a door: both would halve the pace); the driver's side is the left one here
   var LINES = { left: [0x05, 0x09], right: [0x0c, 0x10] };
   // the whole dashboard's line (driver, centre, passenger), whichever way the signal goes
-  var DASH = [0x13, 0x15, 0x17];   // 0.50.3: back at 0.25 s and 1.15 s
+  var DASH = [0x13, 0x15, 0x17];
+  // the cover's colour on some lights only: 'doors' (every light of the doors: lines and their second strips, decor,
+  // handles, pockets) or null (every light, NAD 0: two writes)
+  var DOORS = [0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x21, 0x22, 0x62, 0x63, 0x64, 0x65];
+  var zone = null, zoneI = 0, zoneFor = '';
+  function zoneLights() {
+    if (zone !== 'doors' || !map) return null;
+    var l = map.filter(function (x) { return DOORS.indexOf(x.loc) >= 0; }).map(function (x) { return { bus: x.bus, nad: x.nad }; });
+    return l.length ? l : null;
+  }   // 0.50.3: back at 0.25 s and 1.15 s
   var timer = setInterval(step, 30);
 
   return {
@@ -178,13 +203,20 @@ function create(ctx, log) {
       chain.then(function () { mapping = false; if (found.length) map = found; if (done) done(found.length ? found : null, mapErr); }, function (e) { mapping = false; mapErr = String(e && e.message || e); if (done) done(null, mapErr); });
     },
     setMap: function (m) { map = m; },
+    // where the cover's colour goes: 'doors' or null (the whole car). A change gives every light back first.
+    zone: function (z) {
+      z = z === 'doors' ? 'doors' : null;
+      if (z === zone) return;
+      zone = z; zoneI = 0; zoneFor = '';
+      if (shown || lastWrite) { releasing = !!(shown); shown = null; from = null; }
+    },
     map: function () { return map; },
     mapInfo: function () { return { map: map, err: mapErr, busy: mapping }; },
     twoBuses: function () { return buses[1]; },
     // how long a frame takes to reach the lights (one write a bus): the beat's lead
     lead: function () { return busMs; },
     cycle: function () { return busMs; },          // a beat's frame: one write (bus 1)
-    info: function () { return { state: state, rgb: want, writes: writes, err: err, lin2: buses[1], ms: Math.round(busMs), glow: glow ? glow.side + ' (' + (glow.lights.length || 'toata masina') + ')' : '', lines: (map || []).filter(function (l) { return [5, 9, 12, 16].indexOf(l.loc) >= 0; }).length, dash: (map || []).filter(function (l) { return DASH.indexOf(l.loc) >= 0; }).length }; },
+    info: function () { return { state: state, rgb: want, writes: writes, err: err, lin2: buses[1], ms: Math.round(busMs), glow: glow ? glow.side + ' (' + (glow.lights.length || 'toata masina') + ')' : '', lines: (map || []).filter(function (l) { return [5, 9, 12, 16].indexOf(l.loc) >= 0; }).length, dash: (map || []).filter(function (l) { return DASH.indexOf(l.loc) >= 0; }).length, doors: (zoneLights() || []).length }; },
     // nothing written while held; the promise once the write in flight (if any) has ended
     hold: function (on) {
       held = !!on;
