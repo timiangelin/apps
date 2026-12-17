@@ -172,7 +172,8 @@ function create(ctx, log) {
     },
     yieldTo: function (on) {
       clearTimeout(yieldTimer);
-      if (on) { yielded = true; return; }
+      // never longer than 2 minutes on one 'on' (a signal read wrong must not keep the cover's colour off)
+      if (on) { yielded = true; yieldTimer = setTimeout(function () { yielded = false; shown = null; from = null; fadeK = FADE_STEPS; }, 120000); return; }
       if (!yielded) return;
       yieldTimer = setTimeout(function () { yielded = false; shown = null; from = null; fadeK = FADE_STEPS; }, 1200);
     },

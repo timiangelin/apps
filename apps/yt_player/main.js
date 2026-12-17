@@ -697,9 +697,14 @@ mgu.run({
     var amb = ambientYt.create(ctx, ctx.log), ambOffSince = 0;
     // the turn signals and hazards (any kind: the driver's, the driving assistant's, the hazards; lock flashes are none)
     var TURN_NO = { 1: 1, 6: 1, 7: 1, 8: 1, 9: 1, 10: 1, 12: 1, 13: 1, 16: 1, 18: 1, 19: 1, 20: 1, 21: 1, 22: 1, 23: 1, 24: 1, 25: 1 };
+    // by name: exactly Ambient config's list (a name like ..._BLINKEN can also be the idle state)
+    var TURN_NAMES = ['DAUERBLINKEN_LINKS', 'TIPPBLINKEN_LINKS', 'DAUERBLINKEN_RECHTS', 'TIPPBLINKEN_RECHTS', 'WARNBLINKEN_MANUELL', 'CRASH_BLINKEN',
+      'AUFFAHRWARNBLINKEN', 'WARNBLINKEN_NACH_GEFAHRENBREMSUNG', 'FAS_WARNBLINKEN_AUSPRAEGUNG_1', 'FAS_WARNBLINKEN_AUSPRAEGUNG_2', 'FAS_WARNBLINKEN_AUSPRAEGUNG_3',
+      'FAS_RICHTUNGSBLINKEN_LOWPRIO_LINKS', 'FAS_RICHTUNGSBLINKEN_MIDPRIO_LINKS', 'FAS_RICHTUNGSBLINKEN_HIGHPRIO_LINKS',
+      'FAS_RICHTUNGSBLINKEN_LOWPRIO_RECHTS', 'FAS_RICHTUNGSBLINKEN_MIDPRIO_RECHTS', 'FAS_RICHTUNGSBLINKEN_HIGHPRIO_RECHTS'];
     function turnOn(v) {
       var x = v && typeof v === 'object' ? v.activeFunctionIndicateDirection : v;
-      return typeof x === 'number' ? !!TURN_NO[x] : /BLINKEN/.test(String(x || ''));
+      return typeof x === 'number' ? !!TURN_NO[x] : TURN_NAMES.indexOf(String(x || '')) >= 0;
     }
     try {
       var tw = ctx.signals && ctx.signals.watch && ctx.signals.watch('de.bmw.body.Light', '1', { StatusFunctionsIndicators: function (v) { amb.yieldTo(turnOn(v)); } }, ctx.log);
@@ -1319,7 +1324,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.50.1', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.50.2', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');
