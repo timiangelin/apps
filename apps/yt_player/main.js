@@ -76,7 +76,7 @@ mgu.run({
       // the live log first (newest at the top), the catalog / RideTube details after it
       var live = [];
       // first, for now: for an equalizer on every car: what the audio manager and the catalog offer
-      try { var ai = amb.info(); live.push('lumini ambientale: ' + (settingsYT.ambient ? 'DA' : 'NU') + '   ·   ' + ai.state + (ai.rgb ? '   ·   rgb ' + ai.rgb.join(',') : '') + '   ·   ' + ai.writes + ' scrieri, ' + ai.ms + ' ms una' + (ai.lin2 ? '' : '   ·   fara LIN 2') + (ai.err ? '   ·   ' + ai.err : '')); } catch (e) { /* */ }
+      try { var ai = amb.info(); live.push('lumini ambientale: ' + (settingsYT.ambient ? 'DA' : 'NU') + '   ·   ' + ai.state + (ai.rgb ? '   ·   rgb ' + ai.rgb.join(',') : '') + '   ·   ' + ai.writes + ' scrieri, ' + ai.ms + ' ms una' + (ai.lin2 ? '' : '   ·   fara LIN 2') + '   ·   semnalizare: ' + (settingsYT.turnGlow ? 'DA, ' + ai.lines + ' linii de usa' + (ai.glow ? ', clipeste ' + ai.glow : '') : 'NU (Ambient config)') + (ai.err ? '   ·   ' + ai.err : '')); } catch (e) { /* */ }
       try {
         var mst = playerStatus(), mm = mst && mst.mic;
         if (mm && mm.at) {
@@ -695,19 +695,34 @@ mgu.run({
     var thumbFor = '', thumbTry = 0, coverRgb = null;
     // the interior lights in the cover's colour while our song plays (settings: off by default)
     var amb = ambientYt.create(ctx, ctx.log), ambOffSince = 0;
-    // the turn signals and hazards (any kind: the driver's, the driving assistant's, the hazards; lock flashes are none)
-    var TURN_NO = { 1: 1, 6: 1, 7: 1, 8: 1, 9: 1, 10: 1, 12: 1, 13: 1, 16: 1, 18: 1, 19: 1, 20: 1, 21: 1, 22: 1, 23: 1, 24: 1, 25: 1 };
-    // by name: exactly Ambient config's list (a name like ..._BLINKEN can also be the idle state)
-    var TURN_NAMES = ['DAUERBLINKEN_LINKS', 'TIPPBLINKEN_LINKS', 'DAUERBLINKEN_RECHTS', 'TIPPBLINKEN_RECHTS', 'WARNBLINKEN_MANUELL', 'CRASH_BLINKEN',
-      'AUFFAHRWARNBLINKEN', 'WARNBLINKEN_NACH_GEFAHRENBREMSUNG', 'FAS_WARNBLINKEN_AUSPRAEGUNG_1', 'FAS_WARNBLINKEN_AUSPRAEGUNG_2', 'FAS_WARNBLINKEN_AUSPRAEGUNG_3',
-      'FAS_RICHTUNGSBLINKEN_LOWPRIO_LINKS', 'FAS_RICHTUNGSBLINKEN_MIDPRIO_LINKS', 'FAS_RICHTUNGSBLINKEN_HIGHPRIO_LINKS',
-      'FAS_RICHTUNGSBLINKEN_LOWPRIO_RECHTS', 'FAS_RICHTUNGSBLINKEN_MIDPRIO_RECHTS', 'FAS_RICHTUNGSBLINKEN_HIGHPRIO_RECHTS'];
-    function turnOn(v) {
+    // the turn signals and hazards (Light.StatusFunctionsIndicators activeFunctionIndicateDirection, by name or number,
+    // Ambient config's own list): the driver's (held or tapped), the driving assistant's, the hazards; lock flashes none
+    var TURN = { DAUERBLINKEN_LINKS: 'left', TIPPBLINKEN_LINKS: 'left', DAUERBLINKEN_RECHTS: 'right', TIPPBLINKEN_RECHTS: 'right',
+      WARNBLINKEN_MANUELL: 'both', CRASH_BLINKEN: 'both', AUFFAHRWARNBLINKEN: 'both', WARNBLINKEN_NACH_GEFAHRENBREMSUNG: 'both',
+      FAS_WARNBLINKEN_AUSPRAEGUNG_1: 'both', FAS_WARNBLINKEN_AUSPRAEGUNG_2: 'both', FAS_WARNBLINKEN_AUSPRAEGUNG_3: 'both',
+      FAS_RICHTUNGSBLINKEN_LOWPRIO_LINKS: 'left', FAS_RICHTUNGSBLINKEN_MIDPRIO_LINKS: 'left', FAS_RICHTUNGSBLINKEN_HIGHPRIO_LINKS: 'left',
+      FAS_RICHTUNGSBLINKEN_LOWPRIO_RECHTS: 'right', FAS_RICHTUNGSBLINKEN_MIDPRIO_RECHTS: 'right', FAS_RICHTUNGSBLINKEN_HIGHPRIO_RECHTS: 'right' };
+    var TURN_NO = { 1: 'both', 6: 'both', 7: 'left', 8: 'right', 9: 'left', 10: 'right', 12: 'both', 13: 'both', 16: 'both', 18: 'left', 19: 'right',
+      20: 'left', 21: 'right', 22: 'left', 23: 'right', 24: 'both', 25: 'both' };
+    function turnSide(v) {
       var x = v && typeof v === 'object' ? v.activeFunctionIndicateDirection : v;
-      return typeof x === 'number' ? !!TURN_NO[x] : TURN_NAMES.indexOf(String(x || '')) >= 0;
+      return (typeof x === 'number' ? TURN_NO[x] : TURN[x]) || null;
+    }
+    var turnNow = null;
+    function turnApply() {
+      if (settingsYT.turnGlow) { amb.yieldTo(false); amb.turnGlow(turnNow, [0, 230, 60]); }
+      else { amb.turnGlow(null); amb.yieldTo(!!turnNow); }
+    }
+    // the light list (which light is which door's line): read once from the body controller, kept in the settings
+    if (Array.isArray(settingsYT.lightMap) && settingsYT.lightMap.length) amb.setMap(settingsYT.lightMap);
+    function readLightMap() {
+      amb.readMap(function (m, e) {
+        if (m) { settingsYT.lightMap = m; saveSettings(); audio.log('lumini: ' + m.length + ' gasite'); }
+        else audio.log('lumini: lista necitita' + (e ? ': ' + e : ''));
+      });
     }
     try {
-      var tw = ctx.signals && ctx.signals.watch && ctx.signals.watch('de.bmw.body.Light', '1', { StatusFunctionsIndicators: function (v) { amb.yieldTo(turnOn(v)); } }, ctx.log);
+      var tw = ctx.signals && ctx.signals.watch && ctx.signals.watch('de.bmw.body.Light', '1', { StatusFunctionsIndicators: function (v) { turnNow = turnSide(v); turnApply(); } }, ctx.log);
       if (tw && tw.catch) tw.catch(function (e) { ctx.log.warn('semnalizare: ' + (e && e.message || e)); });
     } catch (e) { ctx.log.warn('semnalizare: ' + e.message); }
     // ---- microphone test (ytp-player 0.25.0+): it records 4 s from every microphone it finds, we play the loudest back
@@ -879,7 +894,7 @@ mgu.run({
       ['drc', 'Volum egal intre piese (volumul stabil YouTube)'],
       ['resume', 'Reluare automata a ultimei piese la pornirea masinii'],
       ['searchRadio', 'Din cautare: dupa piesa aleasa, radio (nu alte versiuni ale ei)'],
-      ['ambient', 'Lumini ambientale dupa culoarea dominanta a copertei'],
+      ['ambient', 'Lumini ambientale dupa culoarea dominanta a copertei (semnalizare: liniile usilor clipesc verde)'],
       ['exterior', 'Spectacol lumini exterioare (doar parcat, in P)'],
       ['eq', 'Egalizator: joase, inalte, balans, fader'],
       ['waze', 'Waze in bord mai fluid (imagine putin mai moale; dupa repornirea masinii)'],
@@ -930,6 +945,16 @@ mgu.run({
             c.text(ms ? fit(c, 'Microfon: ' + ms, 1250, 24) : r[1], 70, y + 29, 24, talk ? '#ffd23f' : '#ffffff', { literal: true });
             c.roundRect(1350, y + 4, 190, 33, 16, talk ? '#e1001a' : '#e67e22');
             c.text(talk ? 'VORBESTE!' : 'PORNESTE', 1445, y + 29, 23, '#ffffff', { literal: true, align: 'center' });
+            return;
+          }
+          if (r[0] === 'ambient') {
+            c.text(fit(c, r[1], 1050, 24), 70, y + 29, 24, '#ffffff', { literal: true });
+            var tg = !!settingsYT.turnGlow;
+            c.roundRect(1130, y + 4, 240, 33, 16, tg ? '#1f8b4c' : '#5a5f75');
+            c.text('SEMNALIZARE: ' + (tg ? 'DA' : 'NU'), 1250, y + 29, 21, '#ffffff', { literal: true, align: 'center' });
+            var av = setVal('ambient');
+            c.roundRect(1390, y + 4, 150, 33, 16, av ? '#1f8b4c' : '#5a5f75');
+            c.text(av ? 'DA' : 'NU', 1465, y + 29, 24, '#ffffff', { literal: true, align: 'center' });
             return;
           }
           if (r[0] === 'exterior' && setVal('exterior')) {
@@ -1031,6 +1056,13 @@ mgu.run({
               try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-waze.json'), JSON.stringify({ fluid: !wz2.fluid, t: Date.now() })); } catch (e) { audio.log('waze: ' + e.message); }
               audio.log('waze in bord fluid: ' + (!wz2.fluid ? 'DA' : 'NU'));
             }
+            return;
+          }
+          if (k === 'ambient' && x >= 1130 && x < 1380) {
+            settingsYT.turnGlow = !settingsYT.turnGlow; saveSettings();
+            audio.log('semnalizare in lumini: ' + (settingsYT.turnGlow ? 'DA' : 'NU'));
+            if (settingsYT.turnGlow && !(Array.isArray(settingsYT.lightMap) && settingsYT.lightMap.length)) readLightMap();
+            turnApply();
             return;
           }
           if (k === 'exterior' && setVal('exterior') && x < 1380) {
@@ -1324,7 +1356,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.50.3', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.51.0', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');
