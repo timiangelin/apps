@@ -106,7 +106,7 @@ function create(ctx, log) {
   var held = false;      // the exterior light show talks to the body controller meanwhile
   // the turn signal or the hazards: Ambient config's glow (its setting) has the lights; once off it gives them back to
   // the car's colour, so ours is written again a moment after (not at the next renewal, up to 40 s later)
-  var yielded = false, yieldTimer = null;
+  var yielded = false, yieldTimer = null;   // 0.50.3: back at 0.25 s and 1.15 s
   var timer = setInterval(step, 30);
 
   return {
@@ -175,7 +175,9 @@ function create(ctx, log) {
       // never longer than 2 minutes on one 'on' (a signal read wrong must not keep the cover's colour off)
       if (on) { yielded = true; yieldTimer = setTimeout(function () { yielded = false; shown = null; from = null; fadeK = FADE_STEPS; }, 120000); return; }
       if (!yielded) return;
-      yieldTimer = setTimeout(function () { yielded = false; shown = null; from = null; fadeK = FADE_STEPS; }, 1200);
+      // at once (0.25 s), and once more after Ambient config's own second give-back (it writes again 0.7 s after)
+      var again = function () { shown = null; from = null; fadeK = FADE_STEPS; };
+      yieldTimer = setTimeout(function () { yielded = false; again(); yieldTimer = setTimeout(again, 900); }, 250);
     },
     stop: function () { clearInterval(timer); clearTimeout(yieldTimer); }
   };
