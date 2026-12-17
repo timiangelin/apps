@@ -489,6 +489,8 @@ mgu.run({
           SETTINGS_ROWS.forEach(function (r, i) {
             var y = LIB_Y0 + i * SET_STEP;
             if (r[0] === 'exterior' && setVal('exterior')) { T('shm', 870, y + 4, 280, 33, 16); T('shp', 1170, y + 4, 200, 33, 16); T('set' + i, 1390, y + 4, 150, 33, 16); }
+            // the ambient row: its two buttons, each its own target (a touch lands on a target's middle)
+            else if (r[0] === 'ambient') { T('sgl', 1130, y + 4, 240, 33, 16); T('set' + i, 1390, y + 4, 150, 33, 16); }
             else T('set' + i, 40, y, 1520, SET_RH, 14);
           });
           return;
@@ -1356,7 +1358,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.51.0', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.51.1', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');
