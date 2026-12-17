@@ -124,7 +124,9 @@ function create(ctx, log) {
   var glow = null, glowEnd = false;
   // the door lines by the location byte of the body controller's light list (Ambient config's lin.js): line, not
   // its second strip (a G26 has two a door: both would halve the pace); the driver's side is the left one here
-  var LINES = { left: [0x05, 0x09], right: [0x0c, 0x10] };   // 0.50.3: back at 0.25 s and 1.15 s
+  var LINES = { left: [0x05, 0x09], right: [0x0c, 0x10] };
+  // the dashboard's line on each side (Dash line driver / passenger)
+  var DASH = { left: [0x13], right: [0x17] };   // 0.50.3: back at 0.25 s and 1.15 s
   var timer = setInterval(step, 30);
 
   return {
@@ -182,7 +184,7 @@ function create(ctx, log) {
     // how long a frame takes to reach the lights (one write a bus): the beat's lead
     lead: function () { return busMs; },
     cycle: function () { return busMs; },          // a beat's frame: one write (bus 1)
-    info: function () { return { state: state, rgb: want, writes: writes, err: err, lin2: buses[1], ms: Math.round(busMs), glow: glow ? glow.side + ' (' + (glow.lights.length || 'toata masina') + ')' : '', lines: (map || []).filter(function (l) { return [5, 9, 12, 16].indexOf(l.loc) >= 0; }).length }; },
+    info: function () { return { state: state, rgb: want, writes: writes, err: err, lin2: buses[1], ms: Math.round(busMs), glow: glow ? glow.side + ' (' + (glow.lights.length || 'toata masina') + ')' : '', lines: (map || []).filter(function (l) { return [5, 9, 12, 16].indexOf(l.loc) >= 0; }).length, dash: (map || []).filter(function (l) { return l.loc === 0x13 || l.loc === 0x17; }).length }; },
     // nothing written while held; the promise once the write in flight (if any) has ended
     hold: function (on) {
       held = !!on;
@@ -190,12 +192,17 @@ function create(ctx, log) {
     },
     // side: 'left', 'right', 'both' or null; rgb the glow's colour. Without the light list (or no door lines in it):
     // the whole car blinks
-    turnGlow: function (side, rgb) {
+    // where: 'dash' (the dashboard's line on that side), 'doors' (its door lines) or 'all' (both); a car without the
+    // dashboard's line takes the doors'
+    turnGlow: function (side, rgb, where) {
       if (!side) { if (glow) { glow = null; glowEnd = true; } return; }
-      var locs = side === 'both' ? LINES.left.concat(LINES.right) : LINES[side] || [];
-      var lights = (map || []).filter(function (l) { return locs.indexOf(l.loc) >= 0; }).map(function (l) { return { bus: l.bus, nad: l.nad }; });
-      if (glow && glow.side === side) return;
-      glow = { side: side, lights: lights, rgb: (rgb || [0, 230, 60]).map(clampB), on: true, i: 0 };
+      where = where || 'doors';
+      if (glow && glow.side === side && glow.where === where) return;
+      var sides = side === 'both' ? ['left', 'right'] : [side];
+      function pick(tab) { var locs = []; sides.forEach(function (x) { locs = locs.concat(tab[x] || []); }); return (map || []).filter(function (l) { return locs.indexOf(l.loc) >= 0; }).map(function (l) { return { bus: l.bus, nad: l.nad }; }); }
+      var lights = where === 'dash' ? pick(DASH) : where === 'all' ? pick(DASH).concat(pick(LINES)) : pick(LINES);
+      if (!lights.length && where === 'dash') lights = pick(LINES);
+      glow = { side: side, where: where, lights: lights, rgb: (rgb || [0, 230, 60]).map(clampB), on: true, i: 0 };
       if (!map && !mapping) this.readMap();
     },
     yieldTo: function (on) {
