@@ -1065,10 +1065,68 @@ function pollRequest() {
     else if (op === 'related') { if (!/^[A-Za-z0-9_-]{11}$/.test(q)) return; q = 'https://www.youtube.com/watch?v=' + q + '&list=RD' + q; }
     else if (/^[A-Za-z0-9_-]{11}$/.test(q)) q = 'https://www.youtube.com/watch?v=' + q;
     else if (!/^(ytsearch\d*:|https:\/\/(www\.|m\.|music\.)?youtube\.com\/|https:\/\/youtu\.be\/)/.test(q)) q = 'ytsearch1:' + q;
+    var nid = (op === 'play' || op === 'part') && /^([A-Za-z0-9_-]{11})(#p\d+)?$/.exec(req.q.trim());
+    if (nid && nid[1] !== nowSong.id) nowSong = { id: nid[1], since: Date.now(), done: false };
     startFetch({ t: req.t, q: q, op: op, fast: req.fast === true, drc: req.drc !== false, keep: typeof req.keep === 'string' ? req.keep.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20) : '' }, st.uid, st.gid);
   });
 }
 setInterval(pollRequest, 1000);
+
+// ---------------------------------------------------------------------------------------------------------------
+// The song playing, for other apps (Cockpit+ 0.9.39+ in the cluster: the car hands its widgets only the artist
+// and the album of our songs, never their picture): /run/ytp-player/now.json {id, title, artist, cover, at} and
+// the cover art of the m4a (YouTube's thumbnail, put in by the tagger) as /run/ytp-player/cover-<id>.jpg.
+var nowSong = { id: '', since: 0, done: false };
+function m4aTags(file) {
+  // moov/udta/meta/ilst of an m4a: ©nam, ©ART, covr (the whole file is read: moov may follow mdat)
+  var b; try { b = fs.readFileSync(file); } catch (e) { return null; }
+  function boxes(s, e) {
+    var out = [];
+    while (s + 8 <= e) {
+      var sz = b.readUInt32BE(s), ty = b.toString('latin1', s + 4, s + 8), h = 8;
+      if (sz === 1 && s + 16 <= e) { sz = Number(b.readBigUInt64BE(s + 8)); h = 16; } else if (sz === 0) sz = e - s;
+      if (sz < h || s + sz > e) break;
+      out.push({ t: ty, s: s + h, e: s + sz });
+      s += sz;
+    }
+    return out;
+  }
+  function find(list, t) { for (var i = 0; i < list.length; i++) if (list[i].t === t) return list[i]; return null; }
+  var moov = find(boxes(0, b.length), 'moov'), udta = moov && find(boxes(moov.s, moov.e), 'udta');
+  var meta = udta && find(boxes(udta.s, udta.e), 'meta'), ilst = meta && find(boxes(meta.s + 4, meta.e), 'ilst');
+  if (!ilst) return null;
+  var r = {};
+  boxes(ilst.s, ilst.e).forEach(function (it) {
+    var d = find(boxes(it.s, it.e), 'data');
+    if (!d || d.e - d.s < 8) return;
+    var v = b.slice(d.s + 8, d.e);
+    if (it.t === '\u00a9nam') r.title = v.toString('utf8');
+    else if (it.t === '\u00a9ART') r.artist = v.toString('utf8');
+    else if (it.t === 'covr' && v[0] === 0xff && v[1] === 0xd8) r.cover = Buffer.from(v);
+  });
+  return r;
+}
+function nowFile(id) {
+  var c = [DL + '/' + id + '.m4a', DL + '/' + id + '.p1.m4a', SAVED + '/' + id + '.m4a'];
+  for (var i = 0; i < c.length; i++) { try { if (fs.statSync(c[i]).size > 10000) return c[i]; } catch (e) { /* */ } }
+  try { var p = fs.readdirSync(DL).filter(function (n) { return n.indexOf(id + '.p') === 0 && /\.m4a$/.test(n); }); if (p.length) return DL + '/' + p[0]; } catch (e) { /* */ }
+  return null;
+}
+function nowTick() {
+  if (!nowSong.id || nowSong.done) return;
+  if (Date.now() - nowSong.since > 180000) { nowSong.done = true; return; }   // never got a file
+  var f = nowFile(nowSong.id), tg = f && m4aTags(f);
+  if (!tg || !tg.title) return;
+  nowSong.done = true;
+  var cover = '';
+  try {
+    fs.readdirSync('/run/ytp-player').forEach(function (n) { if (/^cover-.*\.jpg$/.test(n)) { try { fs.unlinkSync('/run/ytp-player/' + n); } catch (e) { /* */ } } });
+    if (tg.cover) { cover = '/run/ytp-player/cover-' + nowSong.id + '.jpg'; fs.writeFileSync(cover + '.tmp', tg.cover, { mode: 420 }); fs.renameSync(cover + '.tmp', cover); }
+    fs.writeFileSync('/run/ytp-player/now.json.tmp', JSON.stringify({ id: nowSong.id, title: tg.title, artist: tg.artist || '', cover: cover, at: Date.now() }), { mode: 420 });
+    fs.renameSync('/run/ytp-player/now.json.tmp', '/run/ytp-player/now.json');
+  } catch (e) { lastErr = 'now.json: ' + e.message; }
+}
+setInterval(nowTick, 1000);
 
 // ---------------------------------------------------------------------------------------------------------------
 // Video (only while the app shows it, i.e. parked): RideTube's own tools on the unit do the work.
@@ -1454,7 +1512,7 @@ setInterval(function () {
 }, 1000);
 
 setInterval(function () {
-  status({ version: '0.30.2', scan: scan, mic: { state: mic.state, at: mic.at, t: mic.t, info: mic.info, results: mic.results, file: mic.file, best: mic.best }, uncaught: uncaught, ytdlp: { ver: tools && tools.ytdlpVer, file: tools && tools.ytdlp, state: upd.state, latest: upd.latest, note: upd.note, checked: upd.checked }, saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.31.0', scan: scan, mic: { state: mic.state, at: mic.at, t: mic.t, info: mic.info, results: mic.results, file: mic.file, best: mic.best }, uncaught: uncaught, ytdlp: { ver: tools && tools.ytdlpVer, file: tools && tools.ytdlp, state: upd.state, latest: upd.latest, note: upd.note, checked: upd.checked }, saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 var uncaught = '';
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); uncaught = new Date().toTimeString().slice(0, 8) + ' ' + String(e && e.stack || e).split('\n').slice(0, 3).join(' | ').slice(0, 300); });
