@@ -64,17 +64,9 @@ function create(ctx, log) {
   }
   var from = null, fadeK = 0;
   function step() {
-    if (busy || held || Date.now() < pauseUntil) return;
+    if (busy || held || yielded || Date.now() < pauseUntil) return;
     var job = null;
-    // our own turn-signal glow: that side's door lines on, then dark, one light a write (Ambient config's way)
-    if (glow) {
-      if (!glow.lights.length) job = { rgb: glow.on ? glow.rgb : [0, 0, 0], on: true, bright: glow.on ? 100 : 0, hold: 3, glowAll: true };
-      else { var gl = glow.lights[glow.i]; job = { rgb: glow.on ? glow.rgb : [0, 0, 0], on: true, bright: glow.on ? 100 : 0, hold: 3, only: gl.bus, nad: gl.nad, glow: true }; }
-    }
-    else if (yielded) return;
-    else if (glowEnd) { glowEnd = false; shown = null; from = null; fadeK = FADE_STEPS; if (!want) { releasing = true; job = { rgb: [0, 0, 0], on: false }; } }
-    if (job) { /* the glow's frame */ }
-    else if (releasing) job = { rgb: [0, 0, 0], on: false };
+    if (releasing) job = { rgb: [0, 0, 0], on: false };
     // beat mode: the beat's frames (one bus, one light, or the whole car: bus 1 then bus 2 from the queue)
     else if (pulse || pulseQ.length) {
       if (!pulse) pulse = pulseQ.shift();
@@ -84,16 +76,7 @@ function create(ctx, log) {
     else if (want && beatOn && !beatBoth && buses[1] && (!shown2 || shown2.join() !== want.join() || Date.now() - lastWrite2 > RENEW_MS)) job = { rgb: want, on: true, only: 1, still2: true };
     else if (want && (!beatOn || beatDoors)) {
       var changed = !shown || shown.join() !== want.join();
-      var zl = zoneLights();
-      if (zl) {
-        // only some lights (the doors'): one write a light, no fade; the others keep the car's own colour
-        if (changed || zoneI > 0 || Date.now() - lastWrite > RENEW_MS) {
-          if (zoneFor !== want.join()) { zoneFor = want.join(); zoneI = 0; }
-          var zx = zl[zoneI % zl.length];
-          job = { rgb: want, on: true, only: zx.bus, nad: zx.nad, zone: zl.length };
-        }
-      }
-      else if (changed && from && fadeK < FADE_STEPS) {
+      if (changed && from && fadeK < FADE_STEPS) {
         // a short fade from the colour before: one step a write (two writes, ~0.4 s)
         var t = (fadeK + 1) / FADE_STEPS;
         job = { rgb: from.map(function (v, i) { return v + (want[i] - v) * t; }), on: true, k: fadeK + 1 };
@@ -104,18 +87,6 @@ function create(ctx, log) {
     var target = want;
     write(job.rgb, job.on, job.bright, job.hold, job.only, job.nad).then(function (okN) {
       busy = false;
-      if (job.zone) {
-        if (okN > 0) {
-          fails = 0;
-          if (++zoneI >= job.zone) { zoneI = 0; shown = want ? want.slice() : null; from = null; lastWrite = Date.now(); state = 'aprins (usi)'; err = ''; }
-        } else { fails++; state = 'nu raspunde'; if (fails >= 3) { pauseUntil = Date.now() + 20000; fails = 0; } }
-        return;
-      }
-      if (job.glow || job.glowAll) {
-        if (glow) { if (job.glowAll || ++glow.i >= glow.lights.length) { glow.i = 0; glow.on = !glow.on; } }
-        shown = null; from = null; fadeK = FADE_STEPS;
-        return;
-      }
       if (okN > 0) {
         fails = 0; lastWrite = Date.now();
         if (!job.on) { releasing = false; shown = null; from = null; state = 'culoarea masinii'; return; }
@@ -135,23 +106,7 @@ function create(ctx, log) {
   var held = false;      // the exterior light show talks to the body controller meanwhile
   // the turn signal or the hazards: Ambient config's glow (its setting) has the lights; once off it gives them back to
   // the car's colour, so ours is written again a moment after (not at the next renewal, up to 40 s later)
-  var yielded = false, yieldTimer = null;
-  // our own glow (MEDIA YOUTUBE's setting, in place of Ambient config's): { lights: [{bus, nad}], rgb, on, i }
-  var glow = null, glowEnd = false;
-  // the door lines by the location byte of the body controller's light list (Ambient config's lin.js): line, not
-  // its second strip (a G26 has two a door: both would halve the pace); the driver's side is the left one here
-  var LINES = { left: [0x05, 0x09], right: [0x0c, 0x10] };
-  // the whole dashboard's line (driver, centre, passenger), whichever way the signal goes
-  var DASH = [0x13, 0x15, 0x17];
-  // the cover's colour on some lights only: 'doors' (every light of the doors: lines and their second strips, decor,
-  // handles, pockets) or null (every light, NAD 0: two writes)
-  var DOORS = [0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x21, 0x22, 0x62, 0x63, 0x64, 0x65];
-  var zone = null, zoneI = 0, zoneFor = '';
-  function zoneLights() {
-    if (zone !== 'doors' || !map) return null;
-    var l = map.filter(function (x) { return DOORS.indexOf(x.loc) >= 0; }).map(function (x) { return { bus: x.bus, nad: x.nad }; });
-    return l.length ? l : null;
-  }   // 0.50.3: back at 0.25 s and 1.15 s
+  var yielded = false, yieldTimer = null;   // 0.50.3: back at 0.25 s and 1.15 s
   var timer = setInterval(step, 30);
 
   return {
@@ -203,40 +158,17 @@ function create(ctx, log) {
       chain.then(function () { mapping = false; if (found.length) map = found; if (done) done(found.length ? found : null, mapErr); }, function (e) { mapping = false; mapErr = String(e && e.message || e); if (done) done(null, mapErr); });
     },
     setMap: function (m) { map = m; },
-    // where the cover's colour goes: 'doors' or null (the whole car). A change gives every light back first.
-    zone: function (z) {
-      z = z === 'doors' ? 'doors' : null;
-      if (z === zone) return;
-      zone = z; zoneI = 0; zoneFor = '';
-      if (shown || lastWrite) { releasing = !!(shown); shown = null; from = null; }
-    },
     map: function () { return map; },
     mapInfo: function () { return { map: map, err: mapErr, busy: mapping }; },
     twoBuses: function () { return buses[1]; },
     // how long a frame takes to reach the lights (one write a bus): the beat's lead
     lead: function () { return busMs; },
     cycle: function () { return busMs; },          // a beat's frame: one write (bus 1)
-    info: function () { return { state: state, rgb: want, writes: writes, err: err, lin2: buses[1], ms: Math.round(busMs), glow: glow ? glow.side + ' (' + (glow.lights.length || 'toata masina') + ')' : '', lines: (map || []).filter(function (l) { return [5, 9, 12, 16].indexOf(l.loc) >= 0; }).length, dash: (map || []).filter(function (l) { return DASH.indexOf(l.loc) >= 0; }).length, doors: (zoneLights() || []).length }; },
+    info: function () { return { state: state, rgb: want, writes: writes, err: err, lin2: buses[1], ms: Math.round(busMs) }; },
     // nothing written while held; the promise once the write in flight (if any) has ended
     hold: function (on) {
       held = !!on;
       return new Promise(function (res) { var t0 = Date.now(); (function w() { if (!busy || Date.now() - t0 > 3000) res(); else setTimeout(w, 30); })(); });
-    },
-    // side: 'left', 'right', 'both' or null; rgb the glow's colour. Without the light list (or no door lines in it):
-    // the whole car blinks
-    // where: 'dash' (the whole dashboard's line, either side), 'doors' (that side's door lines) or 'all' (both); a car
-    // without the dashboard's line in its list takes the doors'
-    turnGlow: function (side, rgb, where) {
-      if (!side) { if (glow) { glow = null; glowEnd = true; } return; }
-      where = where || 'doors';
-      if (glow && glow.side === side && glow.where === where) return;
-      var sides = side === 'both' ? ['left', 'right'] : [side];
-      function pick(tab) { var locs = []; sides.forEach(function (x) { locs = locs.concat(tab[x] || []); }); return (map || []).filter(function (l) { return locs.indexOf(l.loc) >= 0; }).map(function (l) { return { bus: l.bus, nad: l.nad }; }); }
-      var dash = (map || []).filter(function (l) { return DASH.indexOf(l.loc) >= 0; }).map(function (l) { return { bus: l.bus, nad: l.nad }; });
-      var lights = where === 'dash' ? dash : where === 'all' ? dash.concat(pick(LINES)) : pick(LINES);
-      if (!lights.length && where === 'dash') lights = pick(LINES);
-      glow = { side: side, where: where, lights: lights, rgb: (rgb || [0, 230, 60]).map(clampB), on: true, i: 0 };
-      if (!map && !mapping) this.readMap();
     },
     yieldTo: function (on) {
       clearTimeout(yieldTimer);
