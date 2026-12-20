@@ -64,7 +64,7 @@ function create(ctx, log) {
   }
   var from = null, fadeK = 0;
   function step() {
-    if (busy || held || yielded || Date.now() < pauseUntil) return;
+    if (busy || held || Date.now() < pauseUntil) return;
     var job = null;
     if (releasing) job = { rgb: [0, 0, 0], on: false };
     // beat mode: the beat's frames (one bus, one light, or the whole car: bus 1 then bus 2 from the queue)
@@ -104,9 +104,6 @@ function create(ctx, log) {
     }, function (e) { busy = false; err = String(e && e.message || e); fails++; state = 'eroare'; if (fails >= 3) { pauseUntil = Date.now() + 20000; fails = 0; } });
   }
   var held = false;      // the exterior light show talks to the body controller meanwhile
-  // the turn signal or the hazards: Ambient config's glow (its setting) has the lights; once off it gives them back to
-  // the car's colour, so ours is written again a moment after (not at the next renewal, up to 40 s later)
-  var yielded = false, yieldTimer = null;   // 0.50.3: back at 0.25 s and 1.15 s
   var timer = setInterval(step, 30);
 
   return {
@@ -170,16 +167,7 @@ function create(ctx, log) {
       held = !!on;
       return new Promise(function (res) { var t0 = Date.now(); (function w() { if (!busy || Date.now() - t0 > 3000) res(); else setTimeout(w, 30); })(); });
     },
-    yieldTo: function (on) {
-      clearTimeout(yieldTimer);
-      // never longer than 2 minutes on one 'on' (a signal read wrong must not keep the cover's colour off)
-      if (on) { yielded = true; yieldTimer = setTimeout(function () { yielded = false; shown = null; from = null; fadeK = FADE_STEPS; }, 120000); return; }
-      if (!yielded) return;
-      // at once (0.25 s), and once more after Ambient config's own second give-back (it writes again 0.7 s after)
-      var again = function () { shown = null; from = null; fadeK = FADE_STEPS; };
-      yieldTimer = setTimeout(function () { yielded = false; again(); yieldTimer = setTimeout(again, 900); }, 250);
-    },
-    stop: function () { clearInterval(timer); clearTimeout(yieldTimer); }
+    stop: function () { clearInterval(timer); }
   };
 }
 
