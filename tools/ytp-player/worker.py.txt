@@ -65,7 +65,10 @@ def params(job, client=True, outdir=None, hook=None, flat=False, playlist=False)
         p['extract_flat'] = 'in_playlist'
     else:
         p['format'] = FMT_DRC if PREF['drc'] else FMT
-        if client:
+        if client == 'bot':
+            # YouTube's 'confirm you're not a bot' on this address: the clients that are asked it least, in turn
+            p['extractor_args'] = {'youtube': {'player_client': ['tv_simply', 'android_vr', 'web_embedded', 'mweb', 'tv']}}
+        elif client:
             # visionos: AAC 140 over https, no PO token, no JavaScript to solve
             p['extractor_args'] = {'youtube': {'player_client': ['visionos']}}
     if outdir:
@@ -603,7 +606,7 @@ def turbo(j, pre, stop=None):
 def do_play(j):
     q = j['q']
     vid = vid_of(q)
-    client = not j.get('fallback')
+    client = 'bot' if j.get('fallback') == 'bot' else not j.get('fallback')
     got = {}
     if 'drc' in j:
         PREF['drc'] = bool(j['drc'])
