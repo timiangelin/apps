@@ -269,9 +269,15 @@ mgu.run({
         }));
       } catch (e) { /* */ }
     }
+    // radio when YouTube's mix will not come (a blocked address): songs of the same artist, found by a search
+    function radioHint() {
+      if (!now) return '';
+      var t = ytUi.clean(now.title || ''), m = /^(.{2,60}?)\s+[-\u2013|]\s+/.exec(t);
+      return ((m ? m[1] : '') || ytUi.clean(now.channel || '').replace(/\s*-\s*Topic$/i, '')).slice(0, 80);
+    }
     function request(op, q) {
       ytReq = Date.now(); ytOp = op;
-      try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-request.json'), JSON.stringify({ op: op, q: q, t: ytReq, fast: false, drc: settingsYT.drc !== false, keep: (op === 'search' || op === 'related') && now ? now.id : '' })); if (op !== 'related') ytLine = op === 'search' ? 'Caut "' + q + '"...' : 'Descarc...'; }
+      try { fs.writeFileSync(path.join(ctx.dataDir, 'yt-request.json'), JSON.stringify({ op: op, q: q, t: ytReq, fast: false, drc: settingsYT.drc !== false, keep: (op === 'search' || op === 'related') && now ? now.id : '', hint: op === 'related' ? radioHint() : '' })); if (op !== 'related') ytLine = op === 'search' ? 'Caut "' + q + '"...' : 'Descarc...'; }
       catch (e) { ytLine = /-122|EDQUOT|ENOSPC/.test(String(e.message)) ? 'memoria aplicatiei e plina: actualizeaza YT Player video (0.22.2+), elibereaza singur locul' : 'nu pot scrie cererea: ' + e.message; }
     }
     // fromResults: a tap in the list makes that list the queue; otherwise next/auto-next stay in the queue
@@ -359,7 +365,9 @@ mgu.run({
           ytPlayed = ytReq; ytLine = lastPlayLine; audio.log('radio: nu am gasit piese asemanatoare (' + (f.error || '') + ')');
           // once more, 20 s later (a slow network), while this is still the last song
           var rr = f.q && /v=([A-Za-z0-9_-]{11})/.exec(f.q), rid2 = rr ? rr[1] : (now && now.id);
-          if (now && now.id === rid2 && radioTries < 1) { radioTries++; setTimeout(function () { if (now && now.id === rid2 && qi >= queue.length - 1 && ytPlayed === ytReq) request('related', rid2); }, radioThenPlay === rid2 ? 3000 : 20000); }
+          // no internet just now (the phone's hotspot taken by CarPlay, a tunnel): radio waits for it, it does not give up
+          if (now && now.id === rid2 && /fara internet/.test(f.error || '')) { ytLine = lastPlayLine + '   ·   radio: astept internetul...'; setTimeout(function () { if (now && now.id === rid2 && qi >= queue.length - 1 && ytPlayed === ytReq) request('related', rid2); }, 15000); }
+          else if (now && now.id === rid2 && radioTries < 1) { radioTries++; setTimeout(function () { if (now && now.id === rid2 && qi >= queue.length - 1 && ytPlayed === ytReq) request('related', rid2); }, radioThenPlay === rid2 ? 3000 : 20000); }
           else if (radioThenPlay && radioThenPlay === rid2) { radioThenPlay = ''; ytLine = lastPlayLine = 'Lista s-a terminat: radioul nu a gasit piese asemanatoare (cauta altceva)'; }
         }
       }
@@ -1327,7 +1335,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.54.1', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.54.2', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');

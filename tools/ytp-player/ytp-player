@@ -971,7 +971,7 @@ function startFetch(req, uid, gid, isPre) {
   if (isPre) { if (pchild) return; }
   else if (child) { try { child.kill('SIGKILL'); } catch (e) { /* */ } child = null; }
   if (!tools || !tools.python || !tools.ytdlp) tools = findTools();
-  var f = { op: req.op || 'play', state: 'caut', t: req.t, q: req.q, uid: uid, tools: tools.notes, log: [] };
+  var f = { op: req.op || 'play', state: 'caut', t: req.t, q: req.q, uid: uid, tools: tools.notes, log: (req.note || []).slice() };
   if (isPre) { pre = { id: idOf(req.q), f: f, adopt: null, again: { id: idOf(req.q), keep: req.keep, uid: uid, gid: gid, t: req.t, drc: req.drc !== false } }; } else setFetch(f);
   if (!tools.python || !tools.ytdlp) { f.state = 'eroare'; f.error = !tools.python ? 'lipseste python 3.9+' : 'lipseste yt-dlp'; return; }
   if (!fs.existsSync('/run/mgu-uplink/lease.json')) { f.state = 'eroare'; f.error = 'fara internet (mgu-uplink: nicio conexiune)'; return; }
@@ -1062,6 +1062,12 @@ function startFetch(req, uid, gid, isPre) {
       if (kid !== child) return;
       child = null; fgDoneAt = Date.now();
     }
+    // radio: YouTube's mix comes from its watch page, which a blocked address does not get; a search still works
+    if (f.op === 'related' && !f.results.length && req.hint && !req.viaSearch && !isPre) {
+      startFetch(Object.assign({}, req, { q: 'ytsearch25:' + req.hint, viaSearch: true,
+        note: f.log.slice(-2).concat(['mix-ul YouTube nu a venit: caut piese de la ' + req.hint]) }), uid, gid, false);
+      return;
+    }
     if (f.op === 'search' || f.op === 'related') { f.secs = Math.round((Date.now() - f.started) / 100) / 10; f.state = f.results.length ? 'gata' : 'eroare'; if (!f.results.length) f.error = 'niciun rezultat (cod ' + code + ')'; return; }
     if (f.file && fs.existsSync(f.file)) {
       if (!f.tag && /\.(m4a|mp4)$/.test(f.file)) {
@@ -1147,7 +1153,8 @@ function pollRequest() {
     else if (!/^(ytsearch\d*:|https:\/\/(www\.|m\.|music\.)?youtube\.com\/|https:\/\/youtu\.be\/)/.test(q)) q = 'ytsearch1:' + q;
     var nid = (op === 'play' || op === 'part') && /^([A-Za-z0-9_-]{11})(#p\d+)?$/.exec(req.q.trim());
     if (nid && nid[1] !== nowSong.id) nowSong = { id: nid[1], since: Date.now(), done: false };
-    startFetch({ t: req.t, q: q, op: op, fast: req.fast === true, drc: req.drc !== false, keep: typeof req.keep === 'string' ? req.keep.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20) : '' }, st.uid, st.gid);
+    var hint = op === 'related' && typeof req.hint === 'string' ? req.hint.replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 80) : '';
+    startFetch({ t: req.t, q: q, op: op, hint: hint, fast: req.fast === true, drc: req.drc !== false, keep: typeof req.keep === 'string' ? req.keep.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20) : '' }, st.uid, st.gid);
   });
 }
 setInterval(pollRequest, 1000);
@@ -1640,7 +1647,7 @@ setInterval(function () {
 }, 1000);
 
 setInterval(function () {
-  status({ version: '0.34.1', pot: { state: pot.state, ver: pot.ver, note: pot.note, deaths: pot.deaths, tokens: pot.tokens, last: pot.last, up: pot.proc ? Math.round((Date.now() - pot.started) / 1000) : 0 }, waze: woc, scan: scan, mic: { state: mic.state, at: mic.at, t: mic.t, info: mic.info, results: mic.results, file: mic.file, best: mic.best }, uncaught: uncaught, ytdlp: { ver: tools && tools.ytdlpVer, file: tools && tools.ytdlp, state: upd.state, latest: upd.latest, note: upd.note, checked: upd.checked }, saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.34.2', pot: { state: pot.state, ver: pot.ver, note: pot.note, deaths: pot.deaths, tokens: pot.tokens, last: pot.last, up: pot.proc ? Math.round((Date.now() - pot.started) / 1000) : 0 }, waze: woc, scan: scan, mic: { state: mic.state, at: mic.at, t: mic.t, info: mic.info, results: mic.results, file: mic.file, best: mic.best }, uncaught: uncaught, ytdlp: { ver: tools && tools.ytdlpVer, file: tools && tools.ytdlp, state: upd.state, latest: upd.latest, note: upd.note, checked: upd.checked }, saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 var uncaught = '';
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); uncaught = new Date().toTimeString().slice(0, 8) + ' ' + String(e && e.stack || e).split('\n').slice(0, 3).join(' | ').slice(0, 300); });
