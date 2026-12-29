@@ -574,24 +574,29 @@ setInterval(function () {
 // the song's picture for the app's screen: RideTube's thumb.js (node 22 + its JPEG decoder) gives YouTube's
 // thumbnail as 320x180 RGBA; kept in <media>/thumb/<id>.rgba (the last 12)
 var THUMBS = MEDIA + '/thumb';
+// the cover picture (the app shows it and takes the lights' colour from it): asked as soon as a song is, beside its
+// download, not after it (it came seconds after the song started, and the lights with it)
+var thumbBusy = {};
 function fetchThumb(id, uid, gid) {
   var RTD = '/var/opt/jap-ridetube-d/current';
   if (!/^[A-Za-z0-9_-]{11}$/.test(id || '') || !tools || !tools.node || !fs.existsSync(RTD + '/thumb.js')) return;
   var out = THUMBS + '/' + id + '.rgba';
-  if (fs.existsSync(out)) return;
+  if (fs.existsSync(out) || thumbBusy[id]) return;
+  thumbBusy[id] = Date.now();
   try {
     try { fs.mkdirSync(THUMBS, 493); } catch (e) { /* exists */ }
     fs.chownSync(THUMBS, uid, gid); fs.chmodSync(THUMBS, 493);
     var old = fs.readdirSync(THUMBS).map(function (x) { return { x: x, t: fs.statSync(THUMBS + '/' + x).mtimeMs }; }).sort(function (a, b) { return b.t - a.t; });
     old.slice(11).forEach(function (o) { try { fs.unlinkSync(THUMBS + '/' + o.x); } catch (e) { /* */ } });
-  } catch (e) { return; }
-  var p; try { p = cp.spawn(tools.node, [RTD + '/thumb.js', id], { uid: uid, gid: gid, cwd: '/', env: {} }); } catch (e) { return; }
+  } catch (e) { delete thumbBusy[id]; return; }
+  var p; try { p = cp.spawn(tools.node, [RTD + '/thumb.js', id], { uid: uid, gid: gid, cwd: '/', env: {} }); } catch (e) { delete thumbBusy[id]; return; }
   var parts = [], n = 0;
   p.stdout.on('data', function (b) { n += b.length; if (n <= 230400) parts.push(b); });
   p.stderr.on('data', function () { /* */ });
   var timer = setTimeout(function () { try { p.kill('SIGKILL'); } catch (e) { /* */ } }, 15000);
   p.on('close', function (code) {
     clearTimeout(timer);
+    delete thumbBusy[id];
     if (code !== 0 || n !== 230400) return;
     try { fs.writeFileSync(out + '.tmp', Buffer.concat(parts), { mode: 420 }); fs.renameSync(out + '.tmp', out); } catch (e) { /* */ }
   });
@@ -945,6 +950,7 @@ function startFetch(req, uid, gid, isPre) {
   if (req.op === 'part') { var pm = /^([A-Za-z0-9_-]{11})#p(\d+)$/.exec(req.q); if (pm) startPart(req, pm[1], +pm[2]); return; }
   partWait = null;
   var isSearch = req.op === 'search' || req.op === 'related';
+  if (!isSearch && req.op !== 'part' && !req.fallback) { var tid = idOf(req.q); if (tid) fetchThumb(tid, uid, gid); }
   if (!isSearch && !req.fallback && !req.noSticky && Date.now() < botUntil) req = Object.assign({}, req, { fallback: 'bot', sticky: true });
   if (!isPre && !isSearch) {
     var want = idOf(req.q);
@@ -1655,7 +1661,7 @@ setInterval(function () {
 }, 1000);
 
 setInterval(function () {
-  status({ version: '0.34.3', pot: { state: pot.state, ver: pot.ver, note: pot.note, deaths: pot.deaths, tokens: pot.tokens, last: pot.last, up: pot.proc ? Math.round((Date.now() - pot.started) / 1000) : 0 }, waze: woc, scan: scan, mic: { state: mic.state, at: mic.at, t: mic.t, info: mic.info, results: mic.results, file: mic.file, best: mic.best }, uncaught: uncaught, ytdlp: { ver: tools && tools.ytdlpVer, file: tools && tools.ytdlp, state: upd.state, latest: upd.latest, note: upd.note, checked: upd.checked }, saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.34.4', pot: { state: pot.state, ver: pot.ver, note: pot.note, deaths: pot.deaths, tokens: pot.tokens, last: pot.last, up: pot.proc ? Math.round((Date.now() - pot.started) / 1000) : 0 }, waze: woc, scan: scan, mic: { state: mic.state, at: mic.at, t: mic.t, info: mic.info, results: mic.results, file: mic.file, best: mic.best }, uncaught: uncaught, ytdlp: { ver: tools && tools.ytdlpVer, file: tools && tools.ytdlp, state: upd.state, latest: upd.latest, note: upd.note, checked: upd.checked }, saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 var uncaught = '';
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); uncaught = new Date().toTimeString().slice(0, 8) + ' ' + String(e && e.stack || e).split('\n').slice(0, 3).join(' | ').slice(0, 300); });
