@@ -63,6 +63,8 @@ def params(job, client=True, outdir=None, hook=None, flat=False, playlist=False)
         p['js_runtimes'] = {'node': {'path': NODE}}
     if flat:
         p['extract_flat'] = 'in_playlist'
+        # a list (search, radio mix): a page that stalls is asked again after 8 s, not 20 (it came on the second try)
+        p['socket_timeout'] = 8
     else:
         p['format'] = FMT_DRC if PREF['drc'] else FMT
         if client == 'bot':
