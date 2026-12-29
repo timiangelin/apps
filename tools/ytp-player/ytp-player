@@ -911,7 +911,9 @@ setInterval(function () {
   if (!child && !pchild) saveNext();
 }, 2000);
 
-function setFetch(o) { fetch = o; }
+// the last song's download is kept apart: radio's look-up right after it would hide its timeline on the diag page
+var lastPlay = null;
+function setFetch(o) { fetch = o; if (o && o.op === 'play') lastPlay = o; }
 
 // Prefetch: while a song plays, the app names the next one in its queue (yt-prefetch.json); we download it
 // beforehand, so ⏭ or the end of the song starts it at once. One at a time, never beside a fetch the app waits for.
@@ -991,6 +993,7 @@ function startFetch(req, uid, gid, isPre) {
   else if (child) { try { child.kill('SIGKILL'); } catch (e) { /* */ } child = null; }
   if (!tools || !tools.python || !tools.ytdlp) tools = findTools();
   var f = { op: req.op || 'play', state: 'caut', t: req.t, q: req.q, uid: uid, tools: tools.notes, log: (req.note || []).slice() };
+  if (req.prevTries) f.prev = req.prevTries;
   if (isPre) { pre = { id: idOf(req.q), f: f, adopt: null, again: { id: idOf(req.q), keep: req.keep, uid: uid, gid: gid, t: req.t, drc: req.drc !== false } }; } else setFetch(f);
   if (!tools.python || !tools.ytdlp) { f.state = 'eroare'; f.error = !tools.python ? 'lipseste python 3.9+' : 'lipseste yt-dlp'; return; }
   if (!fs.existsSync('/run/mgu-uplink/lease.json')) { f.state = 'eroare'; f.error = 'fara internet (mgu-uplink: nicio conexiune)'; return; }
@@ -1111,8 +1114,11 @@ function startFetch(req, uid, gid, isPre) {
       // straight to the anti-bot clients and they failed: the usual order again, from visionos
       if (req.sticky && !gone) { botUntil = 0; nextFb = 'again'; }
       if (nextFb && !gone) {
+        var why0 = (f.log.filter(function (x) { return /ERROR|WARNING/.test(x); }).slice(-1)[0] || f.error || '').replace(/^.*?ERROR:\s*(\[youtube\]\s*)?/, '').slice(0, 90);
+        var tries = (req.prevTries || []).concat([(f.client || '?') + ' ' + ((Date.now() - f.started) / 1000).toFixed(1) + ' s: ' + why0]);
         var again = nextFb === 'again' ? Object.assign({}, req, { fallback: false, sticky: false, noSticky: true }) : Object.assign({}, req, { fallback: nextFb });
         if (nextFb === 'again') { f.log.push('clientii anti-bot au esuat: reincep cu visionos'); nextFb = false; }
+        again.prevTries = tries;
         if (nextFb === 'bot') f.log.push('YouTube cere confirmare ca nu e robot: reincerc cu alti clienti');
         if (!isPre) { if (nextFb === true) f.log.push('client visionos a esuat, reincerc cu clientii impliciti'); startFetch(again, uid, gid, false); return; }
         if (me && me.adopt) { startFetch(Object.assign(again, { t: me.adopt.t }), uid, gid, false); return; }
@@ -1670,7 +1676,7 @@ setInterval(function () {
 }, 1000);
 
 setInterval(function () {
-  status({ version: '0.34.7', pot: { state: pot.state, ver: pot.ver, note: pot.note, deaths: pot.deaths, tokens: pot.tokens, last: pot.last, up: pot.proc ? Math.round((Date.now() - pot.started) / 1000) : 0 }, waze: woc, scan: scan, mic: { state: mic.state, at: mic.at, t: mic.t, info: mic.info, results: mic.results, file: mic.file, best: mic.best }, uncaught: uncaught, ytdlp: { ver: tools && tools.ytdlpVer, file: tools && tools.ytdlp, state: upd.state, latest: upd.latest, note: upd.note, checked: upd.checked }, saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
+  status({ version: '0.34.8', play: lastPlay && lastPlay !== fetch ? lastPlay : null, pot: { state: pot.state, ver: pot.ver, note: pot.note, deaths: pot.deaths, tokens: pot.tokens, last: pot.last, up: pot.proc ? Math.round((Date.now() - pot.started) / 1000) : 0 }, waze: woc, scan: scan, mic: { state: mic.state, at: mic.at, t: mic.t, info: mic.info, results: mic.results, file: mic.file, best: mic.best }, uncaught: uncaught, ytdlp: { ver: tools && tools.ytdlpVer, file: tools && tools.ytdlp, state: upd.state, latest: upd.latest, note: upd.note, checked: upd.checked }, saved: savedIndex().map(function (x) { return { id: x.id, title: x.title, channel: x.channel, duration: x.duration, size: x.size }; }), saving: { now: saving && saving.title, left: saveQ.length, err: saveErr, freeMb: Math.round(freeKbCached() / 1024) }, remote: { on: remote.on, urls: remote.urls, listening: remote.listening, error: remote.error || remote.ruleError || null, why: remote.why }, parts: Object.keys(parts).map(function (v) { var p = parts[v]; return v + ': ' + Object.keys(p.have).length + '/' + p.info.parts + (p.err ? ' ' + p.err : ''); }), prefetch: { pending: pendingPre && pendingPre.id, running: pre && pre.id, ready: ready && ready.id, log: pre && pre.f && pre.f.log.slice(-2) }, video: video, tests: tests, copies: copies, copyErr: copyErr, mediaMount: isMount(MEDIA), path: PATH, w: W, h: H, fps: FPS, frames: n, ok: fd >= 0, error: lastErr, fetch: fetch, t: Date.now() });
 }, 1000);
 var uncaught = '';
 process.on('uncaughtException', function (e) { lastErr = 'uncaught: ' + (e && e.message || e); uncaught = new Date().toTimeString().slice(0, 8) + ' ' + String(e && e.stack || e).split('\n').slice(0, 3).join(' | ').slice(0, 300); });

@@ -120,9 +120,11 @@ mgu.run({
       var yp = yst && yst.pot;
       if (yp) live = live.concat(['## JETOANE PO (generator anti-bot)'], wrap((yp.state || '?') + (yp.ver ? '   ·   v' + yp.ver : '') + (yp.up ? '   ·   ruleaza de ' + Math.round(yp.up / 60) + ' min' : '') + (yp.note ? '   ·   ' + yp.note : '') + (yp.deaths ? '   ·   a cazut de ' + yp.deaths + ' ori' : ''), 105), yp.last ? wrap('  ' + yp.last, 105) : []);
       // the last YouTube download, with its timeline: what took how long
-      var ys0 = playerStatus(), yf0 = ys0 && ys0.fetch;
+      var ys0 = playerStatus(), yf0 = ys0 && (ys0.play || ys0.fetch);
+      if (ys0 && ys0.play && ys0.fetch && ys0.fetch.op === 'related') live.push('## RADIO (piese asemanatoare): ' + (ys0.fetch.state || '?') + (ys0.fetch.secs ? ', ' + ys0.fetch.secs + ' s' : '') + ((ys0.fetch.results || []).length ? ', ' + ys0.fetch.results.length + ' piese' : ''));
       if (yf0 && yf0.op !== 'search') {
         live.push('## DESCARCARE (YT Player video ' + (ys0.version || '?') + ', client ' + (yf0.client || '?') + ', ' + (yf0.prefetched ? 'in avans' : (yf0.secs || '?') + ' s') + ')');
+        (yf0.prev || []).forEach(function (x) { live = live.concat(wrap('  incercare picata: ' + x, 105)); });
         (yf0.tl || []).forEach(function (x) { live = live.concat(wrap(x, 105)); });
         if (yf0.worker) live = live.concat(wrap('  ' + yf0.worker, 105));
       }
@@ -1335,7 +1337,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.54.4', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.54.5', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');
