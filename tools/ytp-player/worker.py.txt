@@ -33,6 +33,9 @@ class Log:
         # a job given up by the service (cancelled, or past its time) stops at its next line of log
         if self.job and CUR['job'] == self.job and CANCEL.is_set():
             raise Cancel()
+        # a look-up done ahead (job -1) gives way at once to a song or a search asked meanwhile
+        if self.job == -1 and URGENT[0] > 0:
+            raise Cancel()
 
     def debug(self, m):
         self._stop()
@@ -84,6 +87,7 @@ def params(job, client=True, outdir=None, hook=None, flat=False, playlist=False)
 
 
 INFOS = {}          # id -> (time, info, client): looked up after a search
+LAST_CLIENT = [True]   # the client the last song came with (True: visionos, False: the default ones, 'bot')
 PLAYED = set()      # downloaded already: no look-up for these
 INFO_MAX_S = 1500   # stream URLs last hours; redo after 25 min
 CANCEL = threading.Event()
@@ -165,7 +169,8 @@ def do_search(j):
     emit(ev='result', job=j['job'], results=out[:30 if rel else 20])
     emit(ev='done', job=j['job'])
     # the first results, looked up while the person reads the list
-    for r in out[:2 if rel else 5]:
+    # (2 only: with YouTube's JavaScript to solve, each costs the head unit some 10 s)
+    for r in out[:2]:
         put(5, {'op': 'info', 'job': 0, 'id': r['id']})
 
 
@@ -176,11 +181,15 @@ def do_info(j):
     ent = INFOS.get(vid)
     if ent and time.time() - ent[0] < INFO_MAX_S:
         return
+    if URGENT[0] > 0:
+        return
+    # with the client the last song came with: a look-up with one YouTube now refuses (visionos, 403) is of no use
+    cl = LAST_CLIENT[0]
     try:
-        with yt_dlp.YoutubeDL(params(0)) as ydl:
+        with yt_dlp.YoutubeDL(params(-1, cl)) as ydl:
             info = ydl.extract_info('https://www.youtube.com/watch?v=' + vid, download=False)
         if info and info.get('formats'):
-            INFOS[vid] = (time.time(), ydl.sanitize_info(info), True, PREF['drc'])
+            INFOS[vid] = (time.time(), ydl.sanitize_info(info), cl, PREF['drc'])
         # a long trip: only the newest look-ups stay (each holds the clip's whole format list)
         now = time.time()
         for k in [k for k, e in INFOS.items() if now - e[0] > INFO_MAX_S]:
@@ -673,6 +682,7 @@ def do_play(j):
             tag = (buf.getvalue().strip() or 'ok') + (' + coperta %d B' % len(cover) if cover else ' (fara coperta)')
         except BaseException as e:  # noqa: BLE001 - untagged still plays
             tag = 'eroare ' + repr(e)[:200]
+    LAST_CLIENT[0] = client
     emit(ev='done', job=j['job'], filepath=path, title=info.get('title'), acodec=rd.get('acodec') or info.get('acodec'),
          abr=rd.get('abr') or info.get('abr'), asr=rd.get('asr') or info.get('asr'), ext=rd.get('ext') or info.get('ext'),
          channel=info.get('channel') or info.get('uploader'), duration=info.get('duration'), id=info.get('id'), tag=tag,
