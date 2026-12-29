@@ -175,9 +175,14 @@ function create(ctx, log) {
       // never longer than 2 minutes on one 'on' (a signal read wrong must not keep the cover's colour off)
       if (on) { yielded = true; yieldTimer = setTimeout(function () { yielded = false; shown = null; from = null; fadeK = FADE_STEPS; }, 120000); return; }
       if (!yielded) return;
-      // at once (0.25 s), and once more after Ambient config's own second give-back (it writes again 0.7 s after)
+      // at once (0.25 s), then again and again for 8 s: Ambient config gives the side it blinked back to the car's
+      // colour late, a second write 0.7 s after and, seen in the car, another some 3-4 s after the signal ended
       var again = function () { shown = null; from = null; fadeK = FADE_STEPS; };
-      yieldTimer = setTimeout(function () { yielded = false; again(); yieldTimer = setTimeout(again, 900); }, 250);
+      var at = [250, 1150, 2500, 4000, 6000, 8000], k = 0;
+      (function next() {
+        var wait = at[k] - (k ? at[k - 1] : 0);
+        yieldTimer = setTimeout(function () { yielded = false; again(); k++; if (k < at.length) next(); }, wait);
+      })();
     },
     stop: function () { clearInterval(timer); clearTimeout(yieldTimer); }
   };
