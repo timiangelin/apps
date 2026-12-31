@@ -71,9 +71,52 @@
   // GitHub Pages and ntfy.sh in between (after # the secret part of the two topics: <s>s the car's state, <s>c commands)
   var relay = !/^\d+\.\d+\.\d+\.\d+(:\d+)?$/.test(location.host) && !/^localhost(:\d+)?$/.test(location.host);
   var NTFY = 'https://ntfy.sh/', relayState = null, es = null;
+  // The phone's commands: on two public MQTT brokers (MQTT 3.1.1 over WebSocket, QoS 0, written by hand), where the
+  // car listens on topic ytp/<secret>c; sent to every broker that is up, the car counts each command once (its nonce)
+  var MQ = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'], mq = [];
+  function mqStr(t) { var b = new TextEncoder().encode(t), o = new Uint8Array(2 + b.length); o[0] = b.length >> 8; o[1] = b.length & 255; o.set(b, 2); return o; }
+  function mqPkt(type, parts) {
+    var n = 0; parts.forEach(function (p) { n += p.length; });
+    var len = n, lb = []; do { var x = len % 128; len = Math.floor(len / 128); if (len > 0) x |= 128; lb.push(x); } while (len > 0);
+    var o = new Uint8Array(1 + lb.length + n), k = 0; o[k++] = type; lb.forEach(function (x) { o[k++] = x; });
+    parts.forEach(function (p) { o.set(p, k); k += p.length; }); return o;
+  }
+  function mqOpen(url) {
+    var c = { up: false, ws: null, ping: null };
+    function again() { c.up = false; clearInterval(c.ping); setTimeout(function () { mqOpen(url); }, 5000); }
+    try { c.ws = new WebSocket(url, 'mqtt'); } catch (e) { return again(); }
+    c.ws.binaryType = 'arraybuffer';
+    c.ws.onopen = function () {
+      var id = 'ytp-tel-' + Math.random().toString(36).slice(2, 12);
+      c.ws.send(mqPkt(0x10, [mqStr('MQTT'), new Uint8Array([4, 2, 0, 60]), mqStr(id)]));
+      c.ping = setInterval(function () { try { c.ws.send(new Uint8Array([0xC0, 0])); } catch (e) { /* */ } }, 45000);
+    };
+    // a packet may come split over several frames: bytes gathered, whole packets read (only CONNACK matters here)
+    var rx = new Uint8Array(0);
+    c.ws.onmessage = function (ev) {
+      var d = new Uint8Array(ev.data), m = new Uint8Array(rx.length + d.length); m.set(rx); m.set(d, rx.length); rx = m;
+      for (;;) {
+        if (rx.length < 2) return;
+        var mul = 1, len = 0, i = 1, b;
+        do { if (i >= rx.length || i > 4) return; b = rx[i++]; len += (b & 127) * mul; mul *= 128; } while (b & 128);
+        if (rx.length < i + len) return;
+        if ((rx[0] >> 4) === 2 && len >= 2 && rx[i + 1] === 0) c.up = true;
+        rx = rx.slice(i + len);
+      }
+    };
+    c.ws.onclose = again;
+    c.ws.onerror = function () { try { c.ws.close(); } catch (e) { /* */ } };
+    var i = mq.length; mq.forEach(function (x, k) { if (x.url === url) i = k; }); c.url = url; mq[i] = c;
+  }
+  function mqSend(str) {
+    var sent = 0, pl = new TextEncoder().encode(str);
+    mq.forEach(function (c) { if (c.up) { try { c.ws.send(mqPkt(0x30, [mqStr('ytp/' + token + 'c'), pl])); sent++; } catch (e) { /* */ } } });
+    return sent;
+  }
   function relayStart() {
     if (!/^[a-z0-9]{16,32}$/.test(token)) { err('Link greșit: scanează din nou codul de pe ecranul mașinii.'); return false; }
     es = new EventSource(NTFY + token + 's/sse?since=30m');
+    MQ.forEach(mqOpen);
     es.onmessage = function (ev) {
       try { var m = JSON.parse(ev.data); if (m && m.event === 'message' && m.message) relayState = JSON.parse(m.message); } catch (e) { /* not ours */ }
     };
@@ -89,8 +132,10 @@
         if (s.dur && s.pos > s.dur) s.pos = s.dur;
         return Promise.resolve(s);
       }
-      return fetch(NTFY + token + 'c', { method: 'POST', body: JSON.stringify(body) })
-        .then(function (r) { if (!r.ok) throw new Error(r.status === 429 ? 'Prea multe comenzi: mai încearcă peste un minut' : 'HTTP ' + r.status); return { ok: true }; });
+      // commands go by MQTT: ntfy.sh refuses messages published from web pages ("Load failed")
+      body = Object.assign({ n: Date.now().toString(36) + Math.random().toString(36).slice(2, 8) }, body);
+      if (!mqSend(JSON.stringify(body))) return Promise.reject(new Error('Mă leg pentru comenzi... mai apasă o dată peste câteva secunde'));
+      return Promise.resolve({ ok: true });
     }
     return fetch(path, { method: method, headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' })
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j; }); });
