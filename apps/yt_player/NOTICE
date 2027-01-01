@@ -7,5 +7,3 @@ github.com/cauliflowermossgrape/idrive7-apps - MIT License, Copyright (c) 2026 c
 signature.js (semnatura "Signed by Angelin"): desenata cu fontul Allura de Rob Leuschke (TypeSETit),
 SIL Open Font License 1.1.
 
-jpeg_decoder.js (citeste coperta din CarPlay pentru lumini): jpeg-js 0.4.4, decoder.js, Copyright 2011 notmasteryet,
-Apache License 2.0 (pachetul npm: BSD-3-Clause), github.com/jpeg-js/jpeg-js.
