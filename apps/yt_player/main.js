@@ -77,6 +77,7 @@ mgu.run({
       var live = [];
       // first, for now: for an equalizer on every car: what the audio manager and the catalog offer
       try { var ai = amb.info(); live.push('lumini ambientale: ' + (settingsYT.ambient ? 'DA' : 'NU') + '   ·   ' + ai.state + (ai.rgb ? '   ·   rgb ' + ai.rgb.join(',') : '') + '   ·   ' + ai.writes + ' scrieri, ' + ai.ms + ' ms una' + (ai.lin2 ? '' : '   ·   fara LIN 2') + (ai.err ? '   ·   ' + ai.err : '')); } catch (e) { /* */ }
+      try { live.push('lumini din CarPlay: ' + cpCover.info()); } catch (e) { /* */ }
       try {
         var mst = playerStatus(), mm = mst && mst.mic;
         if (mm && mm.at) {
@@ -708,6 +709,8 @@ mgu.run({
     var thumbFor = '', thumbTry = 0, coverRgb = null;
     // the interior lights in the cover's colour while our song plays (settings: off by default)
     var amb = ambientYt.create(ctx, ctx.log), ambOffSince = 0;
+    // CarPlay's cover gives the lights' colour too, while CarPlay plays and YouTube does not
+    var cpCover = require('./carplay_cover').create(ctx, ctx.log, ambientYt.coverPalette);
     // lights as in 0.48.3: the cover's colour on the whole car, the turn signals left alone (no yield to Ambient config)
     // ---- microphone test (ytp-player 0.25.0+): it records 4 s from every microphone it finds, we play the loudest back
     var micReq = 0, micPlayed = 0, micHold = 0, micBack = null, micMsg = '';
@@ -800,6 +803,8 @@ mgu.run({
       var st = audio.state(), playing = /STATE_PLAY/.test(st) && !audio.isMuted() && audio.ownsAudio();
       var rgb = coverRgb && now && coverRgb.id === now.id ? coverRgb.rgb : null;
       if (settingsYT.ambient && playing && rgb) { ambOffSince = 0; amb.show(rgb); return; }
+      var cpRgb = !playing ? cpCover.rgb() : null;
+      if (settingsYT.ambient && cpRgb) { ambOffSince = 0; amb.show(cpRgb); return; }
       // a moment between two songs, a short pause: the colour stays; longer, or switched off: the car's own colour
       if (!settingsYT.ambient) { amb.release(); return; }
       if (!ambOffSince) ambOffSince = Date.now();
@@ -1323,7 +1328,7 @@ mgu.run({
       } else {
         var total = pages() - 1;
         c.text('Diagnostic ' + page + '/' + total, 60, 70, 44, '#ffffff', { literal: true });
-        c.text('v0.54.6', 520, 70, 26, '#888888', { literal: true });
+        c.text('v0.55.0', 520, 70, 26, '#888888', { literal: true });
         c.roundRect(DIAG_NEXT.x, DIAG_NEXT.y, DIAG_NEXT.w, DIAG_NEXT.h, DIAG_NEXT.h / 2, '#ffffff26');
         c.text('PAGINA >', DIAG_NEXT.x + DIAG_NEXT.w / 2, DIAG_NEXT.y + 40, 28, '#ffffff', { literal: true, align: 'center' });
         c.roundRect(DIAG_BACK.x, DIAG_BACK.y, DIAG_BACK.w, DIAG_BACK.h, DIAG_BACK.h / 2, '#e1001a');

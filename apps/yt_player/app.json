@@ -2,7 +2,7 @@
   "id": "yt_player",
   "title": "MEDIA YOUTUBE",
   "description": "YouTube in masina: cautare cu tastatura pe ecran, redare prin playerul media BMW, urmatoarea piesa automat.",
-  "version": "0.54.6",
+  "version": "0.55.0",
   "requires": {
     "ytp-player": "0.34.8",
     "jap-ridetube-d": "0.3.0",
@@ -20,8 +20,8 @@
       "DataPowerTrain2": "s"
     },
     "de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer": {
-      "_optional": "test de sunet: playFile prin playerul media BMW",
-      "_instances": "OapGenericMedia",
+      "_optional": "test de sunet (playFile prin playerul media BMW); CarPlay: starea si coperta, pentru lumini",
+      "_instances": "*",
       "playerState": "rs",
       "currentItemPath": "rs",
       "_methods": [
@@ -88,6 +88,11 @@
     "de.bmw.body.Light": {
       "_optional": "the turn signals: Ambient config's glow has the lights, ours come back right after",
       "StatusFunctionsIndicators": "s"
+    },
+    "de.bmw.infotainment.hmi.hmimediastate.HmiMediaState": {
+      "_optional": "coperta de pe ecranul media (CarPlay), pentru lumini",
+      "_instances": "HMI_CID",
+      "coverArt": "rs"
     }
   },
   "screens": [
